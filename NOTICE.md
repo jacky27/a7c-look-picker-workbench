@@ -29,6 +29,18 @@
 这些名字出现在 `overlay/look_ui.c` 的 `resolve()` 里，属于互操作所必需的标识符，
 不是从任何模拟器项目抄来的实现。
 
+### 主项目
+
+本仓库配套的机内浮层项目：
+
+**a7c-look-picker**
+- https://github.com/harrisonzhenghanyu-web/a7c-look-picker
+- 版权归其贡献者，授权同上（PolyForm Noncommercial 1.0.0）
+
+`overlay/` 下的三个文件是该项目的 `src/look_ui.c`、`src/look_menu.c`、
+`src/look_menu.h` 的副本，由 `tools/sync_overlay.py` 同步，
+来源 commit 与文件摘要记录在 `overlay/PROVENANCE.txt`。
+
 ### `overlay/` —— 派生自上游
 
 `overlay/look_ui.c`、`overlay/look_menu.c`、`overlay/look_menu.h`

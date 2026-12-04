@@ -42,6 +42,23 @@ def find(scene, text):
     raise AssertionError(f"no label {text!r} in the scene")
 
 
+def corner_keys(s):
+    """(exit_xy, native_xy) of the two top-band keys, by position not by text.
+
+    These were labelled 关 / 原, then 离开 / 原色. Their wording is copy, and
+    copy changes; their *place* is the contract (exit at the top right, look-off
+    immediately left of it). Anything else that lands in the top band is a
+    regression worth failing on.
+    """
+    nodes = [n for n in labels(s.scene()) if 0 < n["y"] < 70 and n["x"] > 150]
+    if len(nodes) != 2:
+        raise AssertionError(f"expected 2 top-band keys on the right, got "
+                             f"{[(n['t'], n['x']) for n in nodes]}")
+    nodes.sort(key=lambda n: n["x"])
+    mid = lambda n: (round(n["x"] + n["w"] / 2), round(n["y"] + n["h"] / 2))
+    return mid(nodes[1]), mid(nodes[0])       # (exit, native)
+
+
 def rows(s):
     """Centres of the visible look rows, taken from their labels."""
     ys = sorted(round(n["y"] + n["h"] / 2) for n in labels(s.scene())
@@ -256,7 +273,7 @@ def main():
         s.open_overlay(); s.wake_touch()
         y = rows(s)[0]
         s.tap(80, y); s.tap(80, y)
-        s.tap(*find(s.scene(), "关"))
+        s.tap(*corner_keys(s)[0])
         assert s.scene()["menu"]["visible"] == 0, "关 must close the overlay"
 
     @case
@@ -264,7 +281,7 @@ def main():
         s.open_overlay(); s.wake_touch()
         y = rows(s)[0]
         s.tap(80, y); s.tap(80, y)
-        s.tap(*find(s.scene(), "原"))
+        s.tap(*corner_keys(s)[1])
         sc = s.scene()
         assert sc["menu"]["visible"] == 1, "原 must keep the overlay open"
         assert sc["menu"]["sel"] == 0, "原 must switch the look off"
@@ -277,7 +294,7 @@ def main():
         y = rows(s)[0]
         s.tap(80, y); s.tap(80, y)
         x0, _, ty = track(s)                 # probe the track before it disappears
-        s.tap(*find(s.scene(), "关"))
+        s.tap(*corner_keys(s)[0])
         assert s.scene()["menu"]["visible"] == 0, "overlay should be closed here"
         before = s.scene()["applies"]
         s.tap(x0 + 40, ty)

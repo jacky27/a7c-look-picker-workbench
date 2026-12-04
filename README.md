@@ -3,8 +3,19 @@
 > 不插相机，在电脑上点这款索尼 α7C 的机内 LOOK 选择器浮层。
 > 绘制代码、命中判定、状态机都是**相机上跑的那份源码原样编译**，只有索尼 SDK 被替换成替身。
 
+**这是 [`a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) 的配套开发工具，不是独立产品。**
+
+主项目负责把浮层装进相机；本仓库负责在电脑上先看到它、先点它、先把它测一遍。
+两边共用三份源码，方向单向：主项目 → 本仓库，靠 `tools/sync_overlay.py` 同步。
+
+| 我想… | 去 |
+|---|---|
+| 把浮层装到相机上 | [主项目](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) |
+| 在电脑上预览/评审/回归 | **本仓库**（继续往下读） |
+| 搞清楚两边怎么衔接、怎么同步 | [UPSTREAM.md](UPSTREAM.md) |
+
 <p align="center">
-  <img src="assets/screenshots/02-look-picked.png" width="640" alt="浮层：左栏 LOOK 列表、右上关、底栏强弱滑块">
+  <img src="assets/screenshots/02-look-picked.png" width="640" alt="浮层：左栏 LOOK 列表、右上离开键、底栏强弱滑块">
 </p>
 
 这是一个**桌面端开发/评审工具**，不是模拟器游戏，也不是固件逆向工程。
@@ -108,6 +119,23 @@ lut/10.cube   ->  ClassicNeg
 </p>
 
 ---
+
+## 和主项目的关系
+
+```
+主项目 a7c-look-picker  ──复制 3 个文件──▶  本仓库
+  src/look_ui.c                              overlay/look_ui.c
+  src/look_menu.c                            overlay/look_menu.c
+  src/look_menu.h        tools/sync_overlay.py  overlay/look_menu.h
+```
+
+- **`overlay/` 是只读副本。** 要改浮层，去主项目改，再同步回来
+- 同步会写 `overlay/PROVENANCE.txt`（来源 commit + 每个文件的摘要），可溯源
+- `python tools/sync_overlay.py --check` 检测漂移，退出码可用于 CI
+- 仿真器**不复制**注入器、内核模块、出货 `.so` —— 那些与桌面预览无关
+
+完整说明、工作流、以及「为什么改标签文案会让测试变红」这个真实教训，
+见 **[UPSTREAM.md](UPSTREAM.md)**。
 
 ## 它是怎么做到「跑真代码」的
 
@@ -242,7 +270,8 @@ sim/sim.html        相机外框 + 三张 canvas + 事件源
 sim/scenarios.py    16 条版式/状态机断言
 sim/check_*.py      成像层、滑块、LUT、浏览器的端到端自检
 lut/                放 <槽号>.cube 即启用真滤镜
-tools/              静态布局校验
+tools/              sync_overlay.py（从主项目同步）+ 静态布局校验
+overlay/PROVENANCE.txt  副本的溯源记录（自动生成）
 assets/             程序生成的样片与截图（无第三方素材）
 ```
 

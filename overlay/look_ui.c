@@ -5,8 +5,8 @@
  *
  * Layout (current):
  *   left 152 px strip = [上一页] + 5 rows + [下一页] + [page card 1/4]
- *   top left  ( 原 )  = slot 0 (look off), overlay stays
- *   top right ( 关 )  = leave the overlay, back to the native UI
+ *   top left  ( 原色 ) = slot 0 (look off), overlay stays
+ *   top right ( 离开 ) = leave the overlay, back to the native UI
  *   bottom full width = 弱 ==O== 强  strength slider (1..10)
  *   everything else is left unpainted so the live view shows through.
  *   18 looks over 4 pages (5/5/5/3); the last page's spare rows collapse to 0x0.
@@ -360,12 +360,15 @@ static void draw(void) {
         void *lab  = i == 0 ? ui.labels[L_EXIT]      : ui.labels[L_NATIVE];
 
         place(core, 0, x0, y0, kw, kh);
-        /* 原 is dimmed while the look is already off: nothing left to disable. */
+        /* 原色 is dimmed while the look is already off: nothing left to disable. */
         int idle_off = (i == 1 && m->sel == 0);
         ui.set_color(core, pressed ? C_CELL_PRESSED : (idle_off ? C_DISABLED : C_CELL));
 
-        place(lab, 1, kcx - 11, kcy - 13, 26, 26);
-        ui.set_text(lab, i == 0 ? "关" : "原");
+        /* Two-character labels: the label box has to span most of the key or
+         * the text is clipped at the right edge. 44 px inside a 56 px key
+         * leaves ~6 px of breathing room on each side. */
+        place(lab, 1, kcx - 22, kcy - 13, 44, 26);
+        ui.set_text(lab, i == 0 ? "离开" : "原色");
     }
 
     /* ---- paging keys sandwich the list, each with a 1 px outline ----

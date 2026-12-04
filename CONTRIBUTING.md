@@ -5,6 +5,19 @@
 
 ---
 
+## 先搞清楚仓库边界
+
+`overlay/` 是**主项目**（[a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)）
+的副本，只读。
+
+```bash
+python tools/sync_overlay.py --check        # 有漂移 exit 1
+python tools/sync_overlay.py --from ../A7C滤镜
+```
+
+**不要在这里给 `overlay/` 打补丁。** 要改浮层就去主项目改，再同步 ——
+否则副本和真机就分叉了，而分叉没有任何东西会提醒你。详见 [UPSTREAM.md](UPSTREAM.md)。
+
 ## 最重要的一条
 
 **`overlay/` 里的代码是相机上真实运行的。**
@@ -69,6 +82,22 @@ arm-none-linux-gnueabihf-gcc -c -O2 -Wall -Wextra -Werror -fPIC \
 反面教材：用「标签宽度 + 内边距」推算滑块区间。
 `弱`/`强` 是 44 px 热区的步进按钮且**判定在滑块之前**，
 按标签算出来的端点会偏一格，测试就假绿/假红。
+
+### 别把断言绑在文案上
+
+真实教训：角键从 `关`/`原` 改成 `离开`/`原色` 之后，三条测试立刻红了 ——
+它们当时按**文字**找按钮。
+
+修法不是把字符串改成新文案（下次改文案还会红），而是按**位置**找：
+
+```python
+def corner_keys(s):
+    """两个顶栏键，按位置定位。文案是 copy，会变；位置是契约。"""
+    nodes = [n for n in labels(s.scene()) if 0 < n["y"] < 70 and n["x"] > 150]
+    ...
+```
+
+同理：不要断言行高、按钮宽度的具体数字，除非那正是被测的东西。
 
 ### 断言要能反向验证
 
