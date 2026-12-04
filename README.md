@@ -3,10 +3,17 @@
 > **产品在这里 → [harrisonzhenghanyu-web/a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)**
 >
 > 本仓库是它的开发工作台，不能装进相机，也没有独立用途。
+>
+> 感谢那个项目的作者。这里跑的是他的代码，功劳是他的；
+> 出了问题算这里配错了环境。→ [致谢](ACKNOWLEDGEMENTS.md)
 
-## 先说清楚这是给谁用的
+## 这个仓库是为了 a7c-look-picker 而存在的
 
-这个仓库为 **[`a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)** 而存在。
+不是为了做一个通用的相机 UI 模拟器，也不是为了展示技术。
+是因为 **[`a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)**
+这个项目需要一个东西，把「改一行版式要等十五分钟」这件事解决掉。
+
+没有那个项目，这里所有代码都没有存在意义。
 
 那个项目做的事情是：给索尼 ILCE-7C（固件 2.00）加一层原生浮层——
 长按 MENU 唤出，点一行即时换 look，18 档，不碰机身固件文件。
@@ -87,7 +94,7 @@
 
 | 你想要的 | 去哪儿 |
 |---|---|
-| **把浮层装到我的 α7C 上** | **[主项目 a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)** ← 产品在那里 |
+| **把浮层装到我的 α7C 上** | **[主项目 a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)** ← 产品与装机都在那里 |
 | 在电脑上预览、评审、跑回归 | 往下读 |
 | 搞清楚两边怎么衔接、怎么确保副本不过期 | [UPSTREAM.md](UPSTREAM.md) |
 
@@ -353,10 +360,26 @@ UPSTREAM.md         与主项目的衔接、同步、改版式的工作流
 SECURITY.md         它永不触碰什么（逐条可核查）
 RISKS.md            它证明不了什么
 NOTICE.md           代码来源、许可、商标
+ACKNOWLEDGEMENTS.md 这个仓库欠了谁
 CONTRIBUTING.md     改动规则，尤其"别动 overlay/"
 ```
 
 ---
+
+## 致谢
+
+这个仓库里**没有一行绘制代码出自这里**——它们全部来自
+[a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)。
+把原生浮层塞进 α7C、让电阻屏坐标对上控件、在开机那 37 秒里找到能挂上去的时刻、
+还得保证用户拔电池救得回来——这些是那个项目做的。这里只是给它换了个能跑的环境。
+
+再往上游，成像侧来自 [dino2048 的 ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT)，
+注入机制来自 [PCIEARIA 的 A6400 Extra-Menu](https://github.com/PCIEARIA/A6400-Extra-Menu)。
+
+这些东西没有一件是官方文档教的。每一条都对应某个人拿自己的相机当试验品，
+可能还废掉过一两台。
+
+完整名单与致谢见 **[ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)**。
 
 ## 许可证
 
@@ -372,7 +395,9 @@ CONTRIBUTING.md     改动规则，尤其"别动 overlay/"
 
 ## 一句话总结
 
-**主项目负责让浮层在相机上跑起来，这里负责让你在装进相机之前，
-就知道它长什么样、点得到不到、按不按得动。**
+**这个仓库是为了 [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) 而存在的。**
+
+它负责让浮层在相机上跑起来；这里负责让你在装进相机之前，
+就知道它长什么样、点得到不到、按不按得动。
 
 十秒一轮，代价是颜色只是近似。想验颜色请上真机；想验界面，用它。

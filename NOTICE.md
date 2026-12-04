@@ -52,8 +52,25 @@
 - 许可：PolyForm Noncommercial 1.0.0
 
 本仓库对其改动：仅在上游浮层源码中加入五处 `#ifdef A7C_SIM` 替换块
-（`dlsym` → 替身符号表、`svc #0` → 记录函数、时钟 → 虚拟时钟）
-以及文件末尾两个只读导出函数。**不带 `-DA7C_SIM` 编译时这些改动全部消失。**
+（`dlsym` → 替身符号表、`svc #0` → 记录函数、时钟 → 虚拟时钟、`aapcs` 调用约定、
+`sim_hal.h` 注入）以及文件末尾一处只读导出函数。
+**不带 `-DA7C_SIM` 编译时这些改动全部消失** ——
+`tools/check_ship_parity.py` 用 ARM 工具链编译两边，要求产出的字节完全相同。
+
+### 关于再上游的许可（需要主项目核对）
+
+本仓库**不包含**成像侧的任何代码（没有 `vendor/zvc_fl4.ko`、
+没有 `zvc_all_sel1.elf`、没有 `dist/`），所以它们的许可在这里不构成分发义务。
+
+但核实过程中发现一处对不上，留给主项目处理：
+
+| 项目 | 主项目 `NOTICE` 记为 | 实际（2026-12 核实） |
+|---|---|---|
+| ZV-E10-Custom-LUT | MIT | **GPL-3.0**（`LICENSE` 为 GNU GPL v3；仅 `licenses/` 下 Sony-PMCA-RE、zv-e10-toolkit 两个组件是 MIT） |
+
+这不是本仓库能修的事，只是不该把未核实的许可写进文档。
+GPL-3.0 是 copyleft，与 PolyForm Noncommercial 不兼容 ——
+如果主项目确实分发了该项目的 `zvc_fl4.ko`，需要重新确认授权方式。
 
 ### 未包含的内容
 
@@ -68,6 +85,10 @@
 需要这些请去主项目，并自行评估那里的风险 —— **那些风险远大于本仓库。**
 
 ---
+
+## 致谢
+
+完整的上游致谢见 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。
 
 ## 第三方依赖
 

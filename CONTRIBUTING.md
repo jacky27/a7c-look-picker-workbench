@@ -3,7 +3,7 @@
 > 本仓库服务于 [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)。
 > 想改**浮层行为**请去那边；想改**仿真器**才在这里。
 
-先读 [`RISKS.md`](RISKS.md)。这个项目的**价值边界**很清楚：
+先读 [`RISKS.md`](RISKS.md)。上游欠了谁，见 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。这个项目的**价值边界**很清楚：
 它证明界面与逻辑，不证明颜色与硬件。改动如果越过这条线，会被拒。
 
 ---
