@@ -137,7 +137,12 @@
  * under 下一页 and separated from the slider by the bar's left edge at 152. */
 #define PAGE_CARD_X0 4
 #define PAGE_CARD_X1 (STRIP_X1 - 4)
-#define PAGE_CARD_Y0 BAR_Y0
+/* 3 px below the bar's top, not flush with it. 下一页's own frame ends at 436
+ * and the card's frame used to start at 435 -- they overlapped, and since both
+ * use the same fill AND the same rule colour the two blocks fused into one
+ * shape: "1/4" read as part of the 下一页 key. Starting at 439 leaves row 437
+ * unpainted, so the live view shows through and the two read as separate. */
+#define PAGE_CARD_Y0 (BAR_Y0 + 3)
 #define PAGE_CARD_Y1 BAR_Y1
 
 
@@ -181,17 +186,49 @@
  * -/+ buttons, so the strength can always be nudged one step at a time even if
  * dragging turns out not to work on this panel. */
 
+/* The five imaging fields the kernel accepts besides strength. Ranges are not
+ * guesses -- they come from disassembling zvc_adjust_valid (see
+ * tools/check_kernel_facts.py):
+ *   contrast / saturation / highlight / shadow  -9..+9, packed as value + 9
+ *   fade                                         0..9, packed raw
+ *   strength                                     1..10, packed raw
+ * Bits 28..31 belong to no field and must stay zero. */
+#define ADJ_COUNT 5
+#define ADJ_MIN (-9)
+#define ADJ_MAX 9
+#define ADJ_NEUTRAL 0
+
+enum look_field {
+    F_CONTRAST = 0,
+    F_SATURATION = 1,
+    F_HIGHLIGHT = 2,
+    F_SHADOW = 3,
+    F_FADE = 4
+};
+
+/* Two screens share one set of widgets. The look list, the five-row window,
+ * the slider, the paging keys and the bottom card are all reused -- nothing is
+ * allocated per screen. */
+enum look_mode {
+    MODE_LIST = 0,                /* 5 rows = looks, slider = strength */
+    MODE_ADJUST = 1               /* 5 rows = imaging fields, slider = the field */
+};
+
 struct look_menu {
     int visible, page;
+    int mode;                     /* MODE_LIST / MODE_ADJUST */
+    int field;                    /* MODE_ADJUST: which row is being edited */
+    int adj[ADJ_COUNT];           /* 5 imaging values, indexed by look_field */
     int sel;                      /* 0 = look off, 1..18 = kernel slot */
     int last;                     /* last non-zero sel */
     int selected;                 /* row highlighted under the finger, -1 none */
     int touching;                 /* diagnostics only: mirrored into the touch trace.
                                    * Not a gesture state -- the list never scrolls. */
     int btn;                      /* 0 none, 1 prev, 2 next, 4 slider,
-                                   * 5 关 (exit overlay), 6 原 (look off),
-                                   * 7 弱 (-1 step), 8 强 (+1 step) */
-    int strength;                 /* 1..10, packed into bits 24..31 */
+                                   * 5 离开 (exit overlay), 6 原色 (look off),
+                                   * 7 弱/- (-1 step), 8 强/+ (+1 step),
+                                   * 9 微调 (enter adjust), 10 完成 (leave adjust) */
+    int strength;                 /* 1..10, packed into bits 24..27 */
     int dragging;                 /* slider is being held down */
     int commit;                   /* set once when the slider is released */
     unsigned last_sample, hold_started;
@@ -217,5 +254,14 @@ unsigned look_menu_touch(struct look_menu *m, int down, int x, int y);
 unsigned look_menu_drag(struct look_menu *m, int x, int y);
 unsigned look_menu_close(struct look_menu *m);
 int look_menu_strength_at(int x);
+/* MODE_ADJUST: map an x on the track to the value of the field being edited.
+ * The track represents ADJ_MIN..ADJ_MAX (19 values), so this is a continuous
+ * mapping rather than the 10 discrete steps strength uses. */
+int look_menu_adjust_at(int x);
+/* 0..4 -> the field's display name. */
+const char *look_field_name(int field);
+/* True when the field only accepts positive values (fade), so the renderer can
+ * draw a one-sided track instead of implying a negative half. */
+int look_field_one_way(int field);
 
 #endif

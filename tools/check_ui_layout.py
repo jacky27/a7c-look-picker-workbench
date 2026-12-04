@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HDR = ROOT / "overlay" / "look_menu.h"
 UI = ROOT / "overlay" / "look_ui.c"
-MOCK = ROOT / "tools" / "mock_look_page_v3.py"   # optional
+MOCK = ROOT / "tools" / "mock_look_page_v3.py"
 
 SCREEN_W, SCREEN_H = 640, 480
 
@@ -67,9 +67,7 @@ def macros(text):
 def main():
     hdr_text = HDR.read_text(encoding="utf-8")
     ui_text = UI.read_text(encoding="utf-8")
-    # The static PIL mock is not part of this tree: the simulator replaces it.
-    # Its cross-check is skipped rather than failed when the file is absent.
-    mock_text = MOCK.read_text(encoding="utf-8") if MOCK.exists() else ""
+    mock_text = MOCK.read_text(encoding="utf-8")
 
     k = macros(hdr_text)
     ok = True
@@ -296,8 +294,6 @@ def main():
         print(f"   ok: track {track_y} within {slider[2]}..{slider[3]}")
 
     print("11) C and mock agree on the shared constants")
-    if not mock_text:
-        print("   skip: no static mock here")
     mock_consts = {}
     mock_raw = {}
     for line in mock_text.splitlines():
@@ -328,15 +324,14 @@ def main():
                 moved = True
         if not moved:
             break
-    if mock_text:
-        aliases = {"SLIDER_TRACK_Y": "TRACK_Y"}
-        for name, val in (("STRIP_X1", strip_x1), ("STRIP_Y0", y0), ("STRIP_STEP", step),
-                          ("STRIP_CELL_H", cell), ("SLIDER_X0", slider[0]),
-                          ("SLIDER_X1", slider[1]), ("SLIDER_TRACK_Y", track_y)):
-            got = mock_consts.get(aliases.get(name, name))
-            if got != val:
-                fail(f"mock has {name} = {got}, header says {val}")
-        print(f"   ok: mock mirrors the header ({len(mock_consts)} constants matched)")
+    aliases = {"SLIDER_TRACK_Y": "TRACK_Y"}
+    for name, val in (("STRIP_X1", strip_x1), ("STRIP_Y0", y0), ("STRIP_STEP", step),
+                      ("STRIP_CELL_H", cell), ("SLIDER_X0", slider[0]),
+                      ("SLIDER_X1", slider[1]), ("SLIDER_TRACK_Y", track_y)):
+        got = mock_consts.get(aliases.get(name, name))
+        if got != val:
+            fail(f"mock has {name} = {got}, header says {val}")
+    print(f"   ok: mock mirrors the header ({len(mock_consts)} constants matched)")
 
     print("12) row label slots never collide with the button/readout slots")
     # Derive the real indices from look_ui.c instead of assuming them.
@@ -427,8 +422,18 @@ def main():
     elif card[0] != need("STRIP_ROW_X0") or card[1] != need("STRIP_ROW_X1"):
         fail(f"page card x {card[0]}..{card[1]} does not line up with the rows "
              f"({need('STRIP_ROW_X0')}..{need('STRIP_ROW_X1')})")
-    elif card[2] != bar[2]:
-        fail(f"page card starts y {card[2]}, bar top is {bar[2]}")
+    elif card[2] < bar[2] + 1:
+        # It must NOT be flush with the bar's top. 下一页's frame ends at 436 and
+        # the card's frame starts at card[2]-1; at BAR_Y0 those coincide, and
+        # since both use the same fill and rule colour the two blocks fused --
+        # "1/4" read as part of the 下一页 key on the simulator.
+        fail(f"page card starts y {card[2]}, flush with the bar top {bar[2]}: its "
+             f"frame would overlap 下一页's and the two would read as one block")
+    elif card[2] - bar[2] > 6:
+        fail(f"page card is {card[2] - bar[2]} px below the bar top: the seam gets "
+             f"wide enough to look like a gap rather than a separation")
+    elif card[3] - card[2] < 22:
+        fail(f"page card is only {card[3] - card[2]} px tall: the readout needs 22")
     elif page_x < card[0] or page_x + page_w > card[1]:
         fail(f"page label {page_x}..{page_x + page_w} escapes its card {card[0]}..{card[1]}")
     elif weak_x + weak_w > slider[0]:
@@ -593,15 +598,12 @@ def main():
         print("   ok: no scroll/swipe state; only the strength slider drags")
 
     print("13k) the mock mirrors the disabled paging states")
-    if not MOCK.exists():
-        print("   skip: no static mock in this tree (the simulator replaces it)")
+    mock_txt = (ROOT / "tools" / "mock_look_page_v3.py").read_text(encoding="utf-8")
+    if "dim=(page <= 0)" not in mock_txt or "dim=(page + 1 >= PAGES)" not in mock_txt:
+        fail("the mock hard-codes the paging key states; it must derive them from "
+             "the page like the C code does, or page 4 previews a live 下一页")
     else:
-        mock_txt = MOCK.read_text(encoding="utf-8")
-        if "dim=(page <= 0)" not in mock_txt or "dim=(page + 1 >= PAGES)" not in mock_txt:
-            fail("the mock hard-codes the paging key states; it must derive them "
-                 "from the page like the C code does")
-        else:
-            print("   ok: 上一页 dims on page 1, 下一页 dims on the last page")
+        print("   ok: 上一页 dims on page 1, 下一页 dims on the last page")
 
     print("13i) knob is a square block with a much larger hit target")
     knob = need("KNOB_SIZE")
@@ -624,6 +626,59 @@ def main():
         fail("slider hit test does not use the full bar band")
     else:
         print("   ok: press anywhere in the bar band counts as grabbing the knob")
+
+    print("13o) no key is drawn that can never act")
+    # A visible key that does nothing reads as broken. Preset mode with one page
+    # hides the paging keys entirely; the list keeps its fixed origin so the
+    # rows do not jump between modes.
+    mock = (ROOT / "tools" / "mock_look_page_v3.py").read_text(encoding="utf-8")
+    if "_preset_pages <= 1" not in mock:
+        fail("the mock still draws paging keys on a single-page preset list")
+    elif "STRIP_Y0 = 74" not in mock:
+        fail("STRIP_Y0 is derived again: hiding the keys would drag the list up "
+             "and the rows would jump between modes")
+    else:
+        print("   ok: single-page preset list hides the keys; row origin is fixed")
+
+    print("13n) the last-used look is marked while the look is off")
+    # `last` was written since v2.0 but never read, so pressing 原色 left no row
+    # marked at all and getting back meant hunting through 18 looks / 4 pages.
+    if "C_ACCENT_IDLE" not in ui_text:
+        fail("no C_ACCENT_IDLE token: the remembered look has no marker")
+    elif "m->sel == 0 && m->last > 0 && index == m->last - 1" not in ui_text:
+        fail("the ghost marker is not gated on sel == 0 / last > 0: a row could "
+             "show as both current and remembered")
+    else:
+        # The marker must be visibly weaker than the live one or the two states
+        # cannot be told apart.
+        m = re.search(r"C_ACCENT_IDLE\[4\]\s*=\s*\{\s*\d+,\s*\d+,\s*\d+,\s*(\d+)\}", ui_text)
+        live = re.search(r"C_ACCENT\[4\]\s*=\s*\{\s*\d+,\s*\d+,\s*\d+,\s*(\d+)\}", ui_text)
+        if not m or not live:
+            fail("cannot read the accent alphas")
+        elif int(m.group(1)) >= int(live.group(1)):
+            fail(f"ghost alpha {m.group(1)} is not below the live alpha "
+                 f"{live.group(1)}: the two states would look the same")
+        else:
+            print(f"   ok: ghost alpha {m.group(1)} < live {live.group(1)}, "
+                  f"gated on sel == 0")
+
+    print("13m) corner keys use two-character labels that fit their box")
+    # 原色 / 离开 replaced 原 / 关. A 26 px label box clips two CJK glyphs at the
+    # right edge, so the box must span most of the 56 px key.
+    for want in ("\"离开\"", "\"原色\""):
+        if want not in ui_text:
+            fail(f"corner key label {want} is missing")
+    m = re.search(r"place\(lab, 1, kcx - (\d+), kcy - \d+, (\d+),", ui_text)
+    if not m:
+        fail("cannot read the corner-key label box")
+    else:
+        w = int(m.group(2))
+        # Two 13 px CJK glyphs are ~26 px; anything under ~40 clips or crowds.
+        if w < 40:
+            fail(f"corner-key label box is {w} px wide: two CJK glyphs need ~26 px "
+                 f"of ink, so this clips or touches the edges")
+        else:
+            print(f"   ok: 原色 / 离开 in a {w} px box inside a {need('BTN_KEY_W')} px key")
 
     print("13g) corner keys are bare; paging keys and the page card are framed")
     # Two different edge treatments, on purpose. If the corner keys ever regain

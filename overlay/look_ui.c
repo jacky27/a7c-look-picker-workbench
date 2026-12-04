@@ -100,9 +100,22 @@ static uint32_t now_ms(void) {
 #define P_KNOB_GLOW  (LOOK_VISIBLE + 9)
 #define P_PAGECARD   (LOOK_VISIBLE + 10)
 #define P_PAGECARD_FRAME (LOOK_VISIBLE + 11)
-#define P_SEG        (LOOK_VISIBLE + 12)   /* SLIDER_SEGS segment cells */
-#define P_RULE       (LOOK_VISIBLE + 12 + SLIDER_SEGS)  /* LOOK_VISIBLE rules */
-#define P_COUNT      (P_RULE + LOOK_VISIBLE)
+/* The card holds either ONE full-width key (微调 mode: 完成) or two halves
+ * (列表 mode: 1/4 + 微调). The second half needs its own panel and frame. */
+#define P_ADJKEY     (LOOK_VISIBLE + 13)
+#define P_ADJKEY_FRAME (LOOK_VISIBLE + 14)
+#define P_SEG        (LOOK_VISIBLE + 15)   /* SLIDER_SEGS segment cells */
+#define P_RULE       (LOOK_VISIBLE + 15 + SLIDER_SEGS)  /* LOOK_VISIBLE rules */
+/* − and + glyphs for 微调 mode, drawn as panels rather than text.
+ * GEN_Label exposes exactly one font size, so a text "-" could never be made
+ * bigger than any other label -- and these are the only controls left if
+ * dragging turns out to be impossible on the panel. A minus is one bar, a plus
+ * is two; that is completely achievable with rectangles, and it reads as a
+ * button instead of stray punctuation. */
+#define P_MINUS      (P_RULE + LOOK_VISIBLE)
+#define P_PLUS_H     (P_MINUS + 1)
+#define P_PLUS_V     (P_MINUS + 2)
+#define P_COUNT      (P_MINUS + 3)
 #define RULE(i)      (P_RULE + (i))
 #define SEG(i)       (P_SEG + (i))
 
@@ -116,7 +129,12 @@ static uint32_t now_ms(void) {
 #define L_PAGE   (LOOK_VISIBLE + 4)
 #define L_EXIT   (LOOK_VISIBLE + 5)
 #define L_NATIVE (LOOK_VISIBLE + 6)
-#define L_COUNT  (LOOK_VISIBLE + 7)
+/* One information line in the picture area, left-aligned just right of the
+ * 下一页 key -- where the eye already is after paging. 微调 shows "名称 编辑中",
+ * 列表 shows nothing (the page number is in the bottom card there). */
+#define L_TITLE  (LOOK_VISIBLE + 7)
+#define L_ADJKEY (LOOK_VISIBLE + 8)
+#define L_COUNT  (LOOK_VISIBLE + 9)
 
 __attribute__((visibility("default")))
 volatile uint32_t a7c_look_dbg_v1[8];
@@ -277,6 +295,17 @@ static void *make(int label) {
  * the panel, over a white frame -34 below it, so it inverts with the background
  * and keeps working at any density. */
 #define A_PANEL 77            /* 30% black */
+
+/* Information line beside the paging key: x starts one gutter right of the
+ * strip (same 16 px the 原色 key uses, so the left column has one margin), and
+ * y is the vertical centre of that 67 px key row. */
+#define TITLE_X (STRIP_X1 + 16)
+#define TITLE_Y (BTN_NEXT_Y0 + (BTN_NEXT_Y1 - BTN_NEXT_Y0) / 2 - 11)
+#define TITLE_W 200
+
+/* In 列表 mode the card splits: page readout 4..72, 微调 key 76..148. 72 px each
+ * is enough for "1/4" and for 微调's two glyphs. */
+#define ADJ_CARD_X0 76
 #define A_LINE 110            /* rules and frames */
 
 static const unsigned char C_BG[4] = {0, 0, 0, A_PANEL};       /* plate under the list */
@@ -293,7 +322,13 @@ static const unsigned char C_ACCENT[4] = {234, 106, 28, 255};
 static const unsigned char C_ACCENT_IDLE[4] = {234, 106, 28, 90};
 static const unsigned char C_MUTED[4] = {150, 160, 175, 80};
 static const unsigned char C_SEG_OFF[4] = {34, 39, 48, 232};
+/* Unfilled adjust rail. Lighter than C_SEG_OFF on purpose: ten dark blocks read
+ * as a scale, but a single 6 px line at that value disappears into the bar. */
+static const unsigned char C_RAIL[4] = {58, 66, 78, 255};
 static const unsigned char C_DISABLED[4] = {26, 30, 37, 70};
+
+/* Glyph colour for the − / + bars: the same near-white the labels use. */
+static const unsigned char C_GLYPH[4] = {230, 236, 242, 255};
 
 /* An empty slot: the same outline as a real row, but a much fainter fill so it
  * reads as "nothing here" rather than "a dim look". Kept at the same size so
@@ -329,6 +364,12 @@ static int strength_clamped(void) {
 /* Knob centre x for the current strength. */
 static int knob_center(void) {
     int span = SLIDER_X1 - SLIDER_X0;
+    if (ui.menu.mode == MODE_ADJUST) {
+        /* The adjust track is -9..+9 (19 values), so the knob can sit at the
+         * centre -- that byte is zero, i.e. neutral. */
+        int v = ui.menu.adj[ui.menu.field];
+        return SLIDER_X0 + (v - ADJ_MIN) * span / (ADJ_MAX - ADJ_MIN);
+    }
     int steps = STRENGTH_MAX - STRENGTH_MIN;
     return SLIDER_X0 + (strength_clamped() - STRENGTH_MIN) * span / steps;
 }
@@ -339,10 +380,20 @@ static void strip_text(char *dst, size_t cap, int index) {
     snprintf(dst, cap, "%s", name);
 }
 
+/* Adjust rows read "名称 +3". The value is always signed except at 0, which
+ * shows as "0" rather than "+0" -- a plus sign on neutral reads as "already
+ * changed", the opposite of what it means. fade never goes negative, so it only
+ * ever shows "" / "+n". */
+static void field_text(char *dst, size_t cap, int field, int value) {
+    const char *name = look_field_name(field);
+    if (value == 0) snprintf(dst, cap, "%s  0", name);
+    else snprintf(dst, cap, "%s  %+d", name, value);
+}
+
 static void draw(void) {
     const struct look_menu *m = &ui.menu;
     int top = look_menu_top(m);
-    int cur = m->sel > 0 ? m->sel - 1 : -1;
+    int cur = (m->mode == MODE_LIST && m->sel > 0) ? m->sel - 1 : -1;
 
     /* ---- left strip: the only opaque column ---- */
     place(ui.background, 0, 0, 0, STRIP_X1, 480);
@@ -390,7 +441,10 @@ static void draw(void) {
     ui.set_color(ui.panels[P_PREV],
                  m->btn == 1 ? C_CELL_PRESSED : (at_first ? C_DISABLED : C_CHROME));
     place(ui.labels[L_PREV], 1, 4 + 52, BTN_PREV_Y0 + 7, 64, 24);
-    ui.set_text(ui.labels[L_PREV], "上一页");
+    /* The keys keep their position in both modes and only change their name:
+     * in 微调 they walk the five fields instead of the pages. Same target, same
+     * thumb movement -- only the destination differs. */
+    ui.set_text(ui.labels[L_PREV], m->mode == MODE_ADJUST ? "上一项" : "上一页");
 
     place(ui.panels[P_NEXT_FRAME], 0, 3, BTN_NEXT_Y0 - 1, 146,
           BTN_NEXT_Y1 - BTN_NEXT_Y0 + 1);
@@ -399,7 +453,7 @@ static void draw(void) {
     ui.set_color(ui.panels[P_NEXT],
                  m->btn == 2 ? C_CELL_PRESSED : (at_last ? C_DISABLED : C_CHROME));
     place(ui.labels[L_NEXT], 1, 4 + 52, BTN_NEXT_Y0 + 7, 64, 24);
-    ui.set_text(ui.labels[L_NEXT], "下一页");
+    ui.set_text(ui.labels[L_NEXT], m->mode == MODE_ADJUST ? "下一项" : "下一页");
 
     /* ---- LOOK_VISIBLE rows ---- */
     for (int row = 0; row < LOOK_VISIBLE; row++) {
@@ -414,6 +468,27 @@ static void draw(void) {
          * reported exactly that. An absent cell is honest: the list simply has
          * three items on this page. Nothing here is hit-testable either way,
          * since the hit test already rejects index >= LOOK_COUNT. */
+        if (m->mode == MODE_ADJUST) {
+            /* Five rows = five imaging fields. Same geometry as a look row, so
+             * the column keeps its rhythm and nothing new is allocated. */
+            int adj_pressed = m->selected == row;
+            int is_cur = row == m->field;
+            place(ui.panels[RULE(row)], 0, STRIP_ROW_X0, y + STRIP_CELL_H,
+                  STRIP_ROW_X1 - STRIP_ROW_X0, 1);
+            ui.set_color(ui.panels[RULE(row)], is_cur ? C_RULE_HOT : C_RULE);
+            place(ui.panels[row], 0, STRIP_ROW_X0, y,
+                  STRIP_ROW_X1 - STRIP_ROW_X0, STRIP_CELL_H);
+            ui.set_color(ui.panels[row],
+                         adj_pressed ? C_CELL_PRESSED : (is_cur ? C_CELL_SEL : C_CELL));
+            place(ui.accents[row], 0, STRIP_ROW_X0, y, STRIP_ACCENT_W, STRIP_CELL_H);
+            ui.set_color(ui.accents[row], is_cur ? C_ACCENT : C_MUTED);
+            field_text(ui.texts[L_ROW0 + row], sizeof ui.texts[0], row,
+                       m->adj[row]);
+            place(ui.labels[L_ROW0 + row], 1, STRIP_ROW_X0 + 14,
+                  y + (STRIP_CELL_H - 24) / 2, STRIP_ROW_X1 - STRIP_ROW_X0 - 22, 24);
+            ui.set_text(ui.labels[L_ROW0 + row], ui.texts[L_ROW0 + row]);
+            continue;
+        }
         if (index >= LOOK_COUNT) {
             place(ui.panels[row], 0, 8, y, 0, 0);
             place(ui.accents[row], 0, 8, y, 0, 0);
@@ -462,25 +537,117 @@ static void draw(void) {
      * plate so it reads as a separate block from the strength bar on the right. */
     /* The page card is chrome like the paging keys, so it gets the same 1 px
      * outline rather than a denser fill. */
+    int frame_x1 = (m->mode == MODE_ADJUST) ? PAGE_CARD_X1 : ADJ_CARD_X0 - 4;
     place(ui.panels[P_PAGECARD_FRAME], 0, PAGE_CARD_X0 - 1, PAGE_CARD_Y0 - 1,
-          (PAGE_CARD_X1 - PAGE_CARD_X0) + 2, (PAGE_CARD_Y1 - PAGE_CARD_Y0) + 1);
+          (frame_x1 - PAGE_CARD_X0) + 2, (PAGE_CARD_Y1 - PAGE_CARD_Y0) + 1);
     ui.set_color(ui.panels[P_PAGECARD_FRAME], C_RULE);
+    int card_x1 = (m->mode == MODE_ADJUST) ? PAGE_CARD_X1 : ADJ_CARD_X0 - 4;
     place(ui.panels[P_PAGECARD], 0, PAGE_CARD_X0, PAGE_CARD_Y0,
-          PAGE_CARD_X1 - PAGE_CARD_X0, PAGE_CARD_Y1 - PAGE_CARD_Y0);
+          card_x1 - PAGE_CARD_X0, PAGE_CARD_Y1 - PAGE_CARD_Y0);
     ui.set_color(ui.panels[P_PAGECARD], C_CHROME);
 
-    snprintf(ui.texts[L_PAGE], sizeof ui.texts[L_PAGE], "%d/%d",
-             m->page + 1, look_menu_page_count());
-    place(ui.labels[L_PAGE], 1, PAGE_LABEL_X, PAGE_LABEL_Y, PAGE_LABEL_W, 22);
-    ui.set_text(ui.labels[L_PAGE], ui.texts[L_PAGE]);
+    /* The card carries the one key that changes with the screen:
+     *   列表 -> 微调 (enter)     微调 -> 完成 (leave)
+     * Page numbers live in the picture area (see the title block), so this card
+     * stays a pure key in both modes. */
+    /* 微调 mode: the card is one full-width 完成 key -- the only way out.
+     * 列表 mode: it splits into the page readout and a 微调 entry. The readout
+     * belongs here because the list needs to say which of four pages you are
+     * on, and the card is the only place in the strip that is not a row. */
+    if (m->mode == MODE_ADJUST) {
+        place(ui.panels[P_ADJKEY_FRAME], 0, 0, 0, 0, 0);
+        place(ui.panels[P_ADJKEY], 0, 0, 0, 0, 0);
+        /* The 微调 key must vanish here -- you are already in it. Its label is
+         * a separate widget, so blanking the panel alone leaves the text. */
+        ui.texts[L_ADJKEY][0] = 0;
+        place(ui.labels[L_ADJKEY], 1, 0, 0, 0, 0);
+        ui.set_text(ui.labels[L_ADJKEY], ui.texts[L_ADJKEY]);
+        snprintf(ui.texts[L_PAGE], sizeof ui.texts[L_PAGE], "完成");
+        place(ui.labels[L_PAGE], 1, PAGE_LABEL_X, PAGE_LABEL_Y, PAGE_LABEL_W, 22);
+        ui.set_text(ui.labels[L_PAGE], ui.texts[L_PAGE]);
+    } else {
+        /* Page half keeps the same plate as before; the 微调 half gets its own
+         * frame so the two read as two keys rather than one wide one. */
+        snprintf(ui.texts[L_PAGE], sizeof ui.texts[L_PAGE], "%d/%d",
+                 m->page + 1, look_menu_page_count());
+        place(ui.labels[L_PAGE], 1, PAGE_LABEL_X, PAGE_LABEL_Y, PAGE_LABEL_W, 22);
+        ui.set_text(ui.labels[L_PAGE], ui.texts[L_PAGE]);
 
-    int lit = strength_clamped();
-    for (int i = 0; i < SLIDER_SEGS; i++) {
-        int x0 = SLIDER_X0 + i * (SLIDER_X1 - SLIDER_X0) / SLIDER_SEGS;
-        int x1 = SLIDER_X0 + (i + 1) * (SLIDER_X1 - SLIDER_X0) / SLIDER_SEGS;
-        place(ui.panels[SEG(i)], 0, x0, SLIDER_TRACK_Y - 4,
-              x1 - x0 - SLIDER_SEG_GAP, 8);
-        ui.set_color(ui.panels[SEG(i)], i < lit ? C_ACCENT : C_SEG_OFF);
+        place(ui.panels[P_ADJKEY_FRAME], 0, ADJ_CARD_X0 - 1, PAGE_CARD_Y0 - 1,
+              (PAGE_CARD_X1 - ADJ_CARD_X0) + 2, (PAGE_CARD_Y1 - PAGE_CARD_Y0) + 1);
+        ui.set_color(ui.panels[P_ADJKEY_FRAME], C_RULE);
+        place(ui.panels[P_ADJKEY], 0, ADJ_CARD_X0, PAGE_CARD_Y0,
+              PAGE_CARD_X1 - ADJ_CARD_X0, PAGE_CARD_Y1 - PAGE_CARD_Y0);
+        ui.set_color(ui.panels[P_ADJKEY], C_CHROME);
+        place(ui.labels[L_ADJKEY], 1, ADJ_CARD_X0 + (PAGE_CARD_X1 - ADJ_CARD_X0 - 44) / 2,
+              PAGE_LABEL_Y, 44, 22);
+        snprintf(ui.texts[L_ADJKEY], sizeof ui.texts[L_ADJKEY], "微调");
+        ui.set_text(ui.labels[L_ADJKEY], ui.texts[L_ADJKEY]);
+    }
+
+    /* Information line, in the picture area beside 下一页 / 下一项.
+     * In 微调 mode it names the look being edited ("Velvia 编辑中") so "what am
+     * I changing?" is answerable at a glance. In 列表 mode it is empty: the
+     * page readout lives in the bottom card and repeating it adds nothing. */
+    if (m->mode == MODE_ADJUST) {
+        const char *nm = m->sel > 0 ? look_name(m->sel - 1) : "原色";
+        snprintf(ui.texts[L_TITLE], sizeof ui.texts[L_TITLE], "%s 编辑中", nm);
+        place(ui.labels[L_TITLE], 1, TITLE_X, TITLE_Y, TITLE_W, 22);
+        ui.set_text(ui.labels[L_TITLE], ui.texts[L_TITLE]);
+    } else {
+        ui.texts[L_TITLE][0] = 0;
+        place(ui.labels[L_TITLE], 1, TITLE_X, TITLE_Y, TITLE_W, 22);
+        ui.set_text(ui.labels[L_TITLE], ui.texts[L_TITLE]);
+    }
+
+    /* Strength is 10 discrete steps, so 10 segments and the lit count IS the
+     * value. Adjust mode cannot reuse that: its track spans -9..+9, 19 values,
+     * and 19 does not divide into 10 segments evenly -- some segments would
+     * move the value by 1 and others by 2, which feels like the knob jumps.
+     * So adjust mode collapses the segments into one continuous rail, fills
+     * from the CENTRE to the knob (direction = sign, length = magnitude), and
+     * draws a tick at neutral. */
+    if (m->mode == MODE_ADJUST) {
+        int one_way = look_field_one_way(m->field);
+        int v = m->adj[m->field];
+        /* Rail: the whole track as an unfilled groove. */
+        place(ui.panels[SEG(0)], 0, SLIDER_X0, SLIDER_TRACK_Y - 3,
+              SLIDER_X1 - SLIDER_X0, 6);
+        ui.set_color(ui.panels[SEG(0)], C_RAIL);
+        /* Fill from the origin to the knob. For a one-way field the origin is
+         * the left end, not the centre. */
+        int origin_x = one_way ? SLIDER_X0
+                      : SLIDER_X0 + (0 - ADJ_MIN) * (SLIDER_X1 - SLIDER_X0)
+                                    / (ADJ_MAX - ADJ_MIN);
+        int knob_x = SLIDER_X0 + (v - ADJ_MIN) * (SLIDER_X1 - SLIDER_X0)
+                                / (ADJ_MAX - ADJ_MIN);
+        if (v != 0) {
+            int fx0 = knob_x < origin_x ? knob_x : origin_x;
+            int fx1 = knob_x < origin_x ? origin_x : knob_x;
+            place(ui.panels[SEG(1)], 0, fx0, SLIDER_TRACK_Y - 3, fx1 - fx0, 6);
+            ui.set_color(ui.panels[SEG(1)], C_ACCENT);
+        } else {
+            place(ui.panels[SEG(1)], 0, 0, 0, 0, 0);
+        }
+        /* Neutral tick, taller than the rail so it reads as a reference mark
+         * and stays visible even when the value sits at an extreme. Suppressed
+         * for one-way fields: their zero is the left end, already obvious. */
+        if (!one_way) {
+            place(ui.panels[SEG(2)], 0, origin_x - 1, SLIDER_TRACK_Y - 9, 2, 18);
+            ui.set_color(ui.panels[SEG(2)], C_RULE);
+        } else {
+            place(ui.panels[SEG(2)], 0, 0, 0, 0, 0);
+        }
+        for (int i = 3; i < SLIDER_SEGS; i++) place(ui.panels[SEG(i)], 0, 0, 0, 0, 0);
+    } else {
+        int lit = strength_clamped();
+        for (int i = 0; i < SLIDER_SEGS; i++) {
+            int x0 = SLIDER_X0 + i * (SLIDER_X1 - SLIDER_X0) / SLIDER_SEGS;
+            int x1 = SLIDER_X0 + (i + 1) * (SLIDER_X1 - SLIDER_X0) / SLIDER_SEGS;
+            place(ui.panels[SEG(i)], 0, x0, SLIDER_TRACK_Y - 4,
+                  x1 - x0 - SLIDER_SEG_GAP, 8);
+            ui.set_color(ui.panels[SEG(i)], i < lit ? C_ACCENT : C_SEG_OFF);
+        }
     }
 
     /* Knob: halo then core, same trick as the two keys. */
@@ -500,10 +667,27 @@ static void draw(void) {
 
     place(ui.labels[L_WEAK], 1, WEAK_LABEL_X, SLIDER_TRACK_Y - 12,
           WEAK_LABEL_W, 24);
-    ui.set_text(ui.labels[L_WEAK], "弱");
+    if (m->mode == MODE_ADJUST) {
+        /* Graphic glyphs: a 18x4 bar centred in the 44 px 弱 target, and a
+         * cross for 强. The text labels are blanked so nothing double-draws. */
+        ui.set_text(ui.labels[L_WEAK], "");
+        int mx = STEP_BTN_X0 + STEP_BTN_W / 2;
+        place(ui.panels[P_MINUS], 0, mx - 9, SLIDER_TRACK_Y - 2, 18, 4);
+        ui.set_color(ui.panels[P_MINUS], C_GLYPH);
+        int px = STRONG_LABEL_X + STRONG_LABEL_W / 2;
+        place(ui.panels[P_PLUS_H], 0, px - 9, SLIDER_TRACK_Y - 2, 18, 4);
+        ui.set_color(ui.panels[P_PLUS_H], C_GLYPH);
+        place(ui.panels[P_PLUS_V], 0, px - 2, SLIDER_TRACK_Y - 9, 4, 18);
+        ui.set_color(ui.panels[P_PLUS_V], C_GLYPH);
+    } else {
+        place(ui.panels[P_MINUS], 0, 0, 0, 0, 0);
+        place(ui.panels[P_PLUS_H], 0, 0, 0, 0, 0);
+        place(ui.panels[P_PLUS_V], 0, 0, 0, 0, 0);
+        ui.set_text(ui.labels[L_WEAK], "弱");
+    }
     place(ui.labels[L_STRONG], 1, STRONG_LABEL_X, SLIDER_TRACK_Y - 12,
           STRONG_LABEL_W, 24);
-    ui.set_text(ui.labels[L_STRONG], "强");
+    ui.set_text(ui.labels[L_STRONG], m->mode == MODE_ADJUST ? "" : "强");
 }
 
 static void show(int active) {
@@ -579,8 +763,30 @@ int a7c_look_attach_v1(void *system, unsigned tid) {
 
 /* Push the current slot + strength into the kernel. */
 static void apply_now(void) {
-    uint32_t packed = (NEUTRAL_WORD & 0x00FFFFFFu) |
-                      ((uint32_t)strength_clamped() << 24);
+    /* Pack the five imaging fields. The kernel decodes each as
+     *   contrast..shadow : (bits & 31) - 9    so we store value + 9
+     *   fade             : (bits & 15)        stored raw, 0..9
+     *   strength         : (bits & 15)        stored raw, 1..10
+     * and bits 28..31 belong to no field -- any bit set there makes the kernel
+     * treat the word as a mis-passed pointer and drop it with -22. That is why
+     * strength is masked to 4 bits here rather than shifted in whole.
+     *
+     * The bounds are not defensive paranoia: zvc_adjust_valid rejects anything
+     * outside them, and a rejection is silent (rc != 0, nothing changes). */
+    int a[ADJ_COUNT];
+    for (int i = 0; i < ADJ_COUNT; i++) {
+        a[i] = ui.menu.adj[i];
+        int lo = look_field_one_way(i) ? 0 : ADJ_MIN;
+        int hi = look_field_one_way(i) ? 9 : ADJ_MAX;
+        if (a[i] < lo) a[i] = lo;
+        if (a[i] > hi) a[i] = hi;
+    }
+    uint32_t packed = ((uint32_t)(a[F_CONTRAST]   + 9) & 0x1Fu)
+                    | (((uint32_t)(a[F_SATURATION] + 9) & 0x1Fu) << 5)
+                    | (((uint32_t)(a[F_HIGHLIGHT]  + 9) & 0x1Fu) << 10)
+                    | (((uint32_t)(a[F_SHADOW]     + 9) & 0x1Fu) << 15)
+                    | (((uint32_t)a[F_FADE]            & 0x0Fu) << 20)
+                    | (((uint32_t)strength_clamped()   & 0x0Fu) << 24);
     int rc = lay_slot(ui.menu.sel, packed);
     a7c_look_dbg_v1[3] = (uint32_t)ui.menu.sel;
     if (rc) a7c_look_dbg_v1[7]++;

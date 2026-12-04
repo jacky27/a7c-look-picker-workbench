@@ -37,6 +37,9 @@ int look_menu_page_count(void) {
 
 void look_menu_init(struct look_menu *m) {
     m->visible = m->page = m->sel = m->last = 0;
+    m->mode = MODE_LIST;
+    m->field = F_CONTRAST;
+    for (int i = 0; i < ADJ_COUNT; i++) m->adj[i] = ADJ_NEUTRAL;
     m->selected = -1;
     m->touching = 0;
     m->btn = 0;
@@ -126,9 +129,46 @@ unsigned look_menu_pick(struct look_menu *m, int index) {
     return LOOK_APPLIED | LOOK_REDRAW;
 }
 
+/* The adjust track spans ADJ_MIN..ADJ_MAX -- 19 values over the same 360 px the
+ * 10 strength segments use. 19 does not divide into 10 segments evenly, which
+ * is exactly why adjust mode draws a continuous rail instead of segments. */
+int look_menu_adjust_at(int x) {
+    const int span = SLIDER_X1 - SLIDER_X0;
+    if (x <= SLIDER_X0) return ADJ_MIN;
+    if (x >= SLIDER_X1) return ADJ_MAX;
+    int v = ADJ_MIN + (x - SLIDER_X0) * (ADJ_MAX - ADJ_MIN) / span;
+    if (v < ADJ_MIN) v = ADJ_MIN;
+    if (v > ADJ_MAX) v = ADJ_MAX;
+    return v;
+}
+
+const char *look_field_name(int field) {
+    switch (field) {
+    case F_CONTRAST:   return "对比度";
+    case F_SATURATION: return "饱和度";
+    case F_HIGHLIGHT:  return "高光";
+    case F_SHADOW:     return "阴影";
+    case F_FADE:       return "淡出";
+    default:           return "";
+    }
+}
+
+/* fade is the odd one out: the kernel accepts 0..9 only, with 0 as neutral,
+ * while the other four are -9..+9 offsets. Reporting this lets the renderer
+ * avoid implying a negative half the field does not have. */
+int look_field_one_way(int field) {
+    return field == F_FADE;
+}
+
 unsigned look_menu_drag(struct look_menu *m, int x, int y) {
     (void)y;
     if (!m->visible || !m->dragging) return 0;
+    if (m->mode == MODE_ADJUST) {
+        int v = look_menu_adjust_at(x);
+        if (v == m->adj[m->field]) return 0;
+        m->adj[m->field] = v;
+        return LOOK_ADJUSTED | LOOK_REDRAW;
+    }
     int s = look_menu_strength_at(x);
     if (s == m->strength) return 0;
     m->strength = s;
@@ -143,12 +183,29 @@ unsigned look_menu_touch(struct look_menu *m, int down, int x, int y) {
         m->btn = 0;
         m->dragging = 0;
         m->selected = -1;
-        if (btn == 1) {                     /* 上一页 */
-            if (m->page > 0) m->page--;
+        if (btn == 1) {                     /* 上一页 / 上一项 */
+            if (m->mode == MODE_ADJUST) {
+                if (m->field > 0) m->field--;
+            } else if (m->page > 0) {
+                m->page--;
+            }
             return LOOK_REDRAW;
         }
-        if (btn == 2) {                     /* 下一页 */
-            if (m->page + 1 < look_menu_page_count()) m->page++;
+        if (btn == 2) {                     /* 下一页 / 下一项 */
+            if (m->mode == MODE_ADJUST) {
+                if (m->field + 1 < ADJ_COUNT) m->field++;
+            } else if (m->page + 1 < look_menu_page_count()) {
+                m->page++;
+            }
+            return LOOK_REDRAW;
+        }
+        if (btn == 9) {                     /* 微调: list -> adjust */
+            m->mode = MODE_ADJUST;
+            m->field = F_CONTRAST;
+            return LOOK_REDRAW;
+        }
+        if (btn == 10) {                    /* 完成: adjust -> list */
+            m->mode = MODE_LIST;
             return LOOK_REDRAW;
         }
         if (btn == 4) {                     /* slider release: commit now */
@@ -160,19 +217,39 @@ unsigned look_menu_touch(struct look_menu *m, int down, int x, int y) {
             m->sel = 0;
             return LOOK_APPLIED | LOOK_REDRAW;
         }
-        if (btn == 7) {                     /* 弱: one step down */
+        if (btn == 7) {                     /* 弱 / −: one step down */
+            if (m->mode == MODE_ADJUST) {
+                /* fade bottoms out at 0, not -9: the kernel only accepts 0..9. */
+                int lo = ADJ_MIN;
+                if (look_field_one_way(m->field)) lo = 0;
+                if (m->adj[m->field] <= lo) return LOOK_REDRAW;
+                m->adj[m->field]--;
+                m->commit = 1;
+                return LOOK_ADJUSTED | LOOK_REDRAW;
+            }
             if (m->strength <= STRENGTH_MIN) return LOOK_REDRAW;
             m->strength--;
             m->commit = 1;                  /* a discrete step is final, unlike a drag */
             return LOOK_ADJUSTED | LOOK_REDRAW;
         }
-        if (btn == 8) {                     /* 强: one step up */
+        if (btn == 8) {                     /* 强 / +: one step up */
+            if (m->mode == MODE_ADJUST) {
+                int hi = look_field_one_way(m->field) ? 9 : ADJ_MAX;
+                if (m->adj[m->field] >= hi) return LOOK_REDRAW;
+                m->adj[m->field]++;
+                m->commit = 1;
+                return LOOK_ADJUSTED | LOOK_REDRAW;
+            }
             if (m->strength >= STRENGTH_MAX) return LOOK_REDRAW;
             m->strength++;
             m->commit = 1;
             return LOOK_ADJUSTED | LOOK_REDRAW;
         }
         if (row < 0) return LOOK_REDRAW;
+        if (m->mode == MODE_ADJUST) {
+            if (row < ADJ_COUNT) m->field = row;
+            return LOOK_REDRAW;
+        }
         /* One tap applies. See the note in look_menu.h for why the double-tap
          * commit was dropped. */
         return look_menu_pick(m, look_menu_top(m) + row);
@@ -198,6 +275,14 @@ unsigned look_menu_touch(struct look_menu *m, int down, int x, int y) {
     if (x >= BTN_NATIVE_X0 - BTN_KEY_GLOW - 4 && x <= BTN_NATIVE_X1 + BTN_KEY_GLOW + 4 &&
         y >= BTN_NATIVE_Y0 - BTN_KEY_GLOW - 2 && y <= BTN_NATIVE_Y1 + BTN_KEY_GLOW + 2) {
         m->btn = 6;                     /* 原 */
+        return LOOK_REDRAW;
+    }
+
+    /* Bottom card left of the slider: 微调 in list mode, 完成 in adjust mode.
+     * Tested before the rows because it sits under 下一页, not over it. */
+    if (y >= PAGE_CARD_Y0 && y <= PAGE_CARD_Y1 &&
+        x >= PAGE_CARD_X0 - 2 && x <= PAGE_CARD_X1 + 2) {
+        m->btn = (m->mode == MODE_LIST) ? 9 : 10;
         return LOOK_REDRAW;
     }
 
@@ -242,7 +327,11 @@ unsigned look_menu_touch(struct look_menu *m, int down, int x, int y) {
         y >= BAR_Y0 && y <= BAR_Y1) {
         m->btn = 4;
         m->dragging = 1;
-        m->strength = look_menu_strength_at(x);
+        if (m->mode == MODE_ADJUST) {
+            m->adj[m->field] = look_menu_adjust_at(x);
+        } else {
+            m->strength = look_menu_strength_at(x);
+        }
         return LOOK_ADJUSTED | LOOK_REDRAW;
     }
 

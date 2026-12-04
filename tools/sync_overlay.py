@@ -36,6 +36,30 @@ ROOT = HERE.parent
 OVERLAY = ROOT / "overlay"
 
 FILES = ("look_ui.c", "look_menu.c", "look_menu.h")
+
+# Files that are copied but must be rewritten on the way in, because this tree
+# lays things out differently. Each rewrite is (old, new) and MUST all apply --
+# if upstream moves one of these lines the sync fails loudly rather than
+# quietly emitting a half-patched file. That is exactly how the layout checker
+# drifted a version behind and started reporting a real failure as a pass.
+DERIVED = {
+    "tools/check_ui_layout.py": [
+        ('HDR = ROOT / "src" / "look_menu.h"',
+         'HDR = ROOT / "overlay" / "look_menu.h"'),
+        ('UI = ROOT / "src" / "look_ui.c"',
+         'UI = ROOT / "overlay" / "look_ui.c"'),
+        ('MOCK = ROOT / "tools" / "mock_look_page_v3.py"',
+         'MOCK = ROOT / "tools" / "mock_look_page_v3.py"'),
+        ('(ROOT / "src" / "look_menu.c")', '(ROOT / "overlay" / "look_menu.c")'),
+        ('(ROOT / "src" / "look_ui.c")', '(ROOT / "overlay" / "look_ui.c")'),
+    ],
+}
+
+# Copied verbatim, no rewriting needed. Several checks in check_ui_layout.py
+# compare the C constants against this PIL mock, so it has to come along --
+# otherwise those checks can only be skipped, and a skipped check is how a
+# stale copy passes something it should fail.
+PLAIN = ("tools/mock_look_page_v3.py",)
 PROVENANCE = ROOT / "overlay" / "PROVENANCE.txt"
 REPO_SLUG = "harrisonzhenghanyu-web/a7c-look-picker"
 BRANCH = "v2.0"
@@ -80,6 +104,47 @@ def fetch_from_url(base: str) -> dict[str, bytes]:
         except Exception as exc:
             print(f"  ! {name}: {exc}", file=sys.stderr)
     return got
+
+
+def sync_derived(src: Path) -> bool:
+    """Re-copy the files that need rewriting for this tree. False on failure.
+
+    Run even when overlay/ is unchanged: the checker depends on the same
+    constants, so it goes stale on its own schedule. That is how it ended up a
+    version behind and reported a real layout failure as a pass.
+    """
+    failed = False
+    for rel, rules in DERIVED.items():
+        source = src / rel
+        if not source.exists():
+            print(f"  skip {rel}: not in upstream")
+            continue
+        text = source.read_text(encoding="utf-8")
+        hit_all = True
+        for old_line, new_line in rules:
+            if old_line not in text:
+                print(f"  FAIL {rel}: cannot rewrite, upstream moved this line:\n"
+                      f"         {old_line}", file=sys.stderr)
+                hit_all = False
+                failed = True
+                break
+            text = text.replace(old_line, new_line)
+        if hit_all:
+            (ROOT / rel).parent.mkdir(parents=True, exist_ok=True)
+            (ROOT / rel).write_text(text, encoding="utf-8")
+            print(f"  rewrote {rel} for this tree ({len(rules)} substitutions)")
+
+    for rel in PLAIN:
+        source = src / rel
+        if not source.exists():
+            print(f"  skip {rel}: not in upstream")
+            continue
+        target = ROOT / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source.read_bytes())
+        print(f"  copied {rel}")
+
+    return not failed
 
 
 def compare(src: Path) -> list[tuple[str, str, str]]:
@@ -196,9 +261,13 @@ def main() -> int:
         return 1 if drift or dirty else 0
 
     if not drift:
-        print("\noverlay/ is already up to date.")
+        print("\noverlay/ is already up to date; checking the derived files.")
         if dirty:
-            print("BUT the upstream tree has uncommitted edits; nothing copied.")
+            print("(the upstream tree has uncommitted edits)")
+        if not sync_derived(src):
+            print("\\nSync stopped: a derived file needs its rewrite rules updated.",
+                  file=sys.stderr)
+            return 4
         write_provenance(src, commit, dirty)
         return 0
 
@@ -215,6 +284,12 @@ def main() -> int:
     for name in FILES:
         (OVERLAY / name).write_bytes((src / "src" / name).read_bytes())
         print(f"  copied overlay/{name}")
+
+    if not sync_derived(src):
+        print("\nSync stopped: a derived file needs its rewrite rules updated.",
+              file=sys.stderr)
+        return 4
+
     write_provenance(src, commit, dirty if dirty else [])
 
     if dirty:
