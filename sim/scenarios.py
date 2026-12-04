@@ -402,6 +402,33 @@ def main():
         save_png(sc, OUT / "07-back-to-list.png")
 
     failures = 0
+
+    @case
+    def adjust_rapid_taps_reach_kernel(s):
+        """Every discrete step must reach the kernel, even when tapped faster
+        than the apply throttle.
+
+        THE BUG THIS CATCHES: LOOK_ADJUSTED is throttled to 110 ms so a drag
+        does not flood the kernel. But a discrete +/- step is final, and the
+        commit path used to only write a log line instead of re-applying. Tapping
+        + three times quickly therefore left packed at the first tap's value:
+        the number on screen said +3 while the image never changed -- the UI
+        claiming success is the worst failure mode there is.
+        """
+        s.open_overlay(); s.wake_touch()
+        s.tap(80, rows(s)[0])
+        s.tap(*find(s.scene(), "微调"))
+        px, py = plus_center(s)
+        for expect in range(1, 6):
+            s.tap(px, py)                 # settle 40+40 ms < the 110 ms throttle
+            sc = s.scene()
+            got_adj = sc["menu"]["adj"][0]
+            got_packed = sc["packed"] & 0x1F
+            assert got_adj == expect, f"tap {expect}: adj is {got_adj}"
+            assert got_packed == expect + 9, (
+                f"tap {expect}: packed field is {got_packed}, expected "
+                f"{expect + 9} -- the step was throttled out and never re-applied")
+
     for fn in checks:
         sim = Sim()
         try:
