@@ -563,7 +563,7 @@ static void draw(void) {
         place(ui.labels[L_ADJKEY], 1, 0, 0, 0, 0);
         ui.set_text(ui.labels[L_ADJKEY], ui.texts[L_ADJKEY]);
         snprintf(ui.texts[L_PAGE], sizeof ui.texts[L_PAGE], "完成");
-        place(ui.labels[L_PAGE], 1, PAGE_LABEL_X, PAGE_LABEL_Y, PAGE_LABEL_W, 22);
+        place(ui.labels[L_PAGE], 1, PAGE_LABEL_X_FULL, PAGE_LABEL_Y, PAGE_LABEL_W, 22);
         ui.set_text(ui.labels[L_PAGE], ui.texts[L_PAGE]);
     } else {
         /* Page half keeps the same plate as before; the 微调 half gets its own

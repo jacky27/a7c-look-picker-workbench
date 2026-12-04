@@ -1,6 +1,6 @@
 """Browser smoke test for the simulator page.
 
-    python sim/check_page.py            # needs a live server on 8899
+    python sim/check_page.py            # needs a live server on 8900
     python sim/check_page.py 8901
 
 Drives the real page in headless Chromium: boot gate -> shutter -> touch ->
@@ -51,7 +51,7 @@ def find_chromium():
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "build"
-PORT = sys.argv[1] if len(sys.argv) > 1 else "8899"
+PORT = sys.argv[1] if len(sys.argv) > 1 else "8900"
 URL = f"http://127.0.0.1:{PORT}/"
 
 
@@ -138,6 +138,37 @@ def main():
         time.sleep(0.6)
         print("look:", pg.inner_text("#s-look"), "| packed:", pg.inner_text("#s-packed"))
         pg.screenshot(path=str(OUT / "page-4-picked.png"))
+
+        # A swallowed paint() exception used to freeze the canvas with no
+        # message -- indistinguishable from a hang. Prove the page stays live
+        # across an adjust round-trip, and that no error banner is showing.
+        def tap2(x, y, wait=0.35):
+            pg.mouse.move(screen["x"] + x * sx, screen["y"] + y * sy)
+            pg.mouse.down(); time.sleep(0.06); pg.mouse.up(); time.sleep(wait)
+
+        tap2(76, 458)                       # 微调
+        before = pg.evaluate("fetch('/scene').then(r=>r.json()).then(s=>s.menu.mode)")
+        pg.mouse.move(screen["x"] + 300 * sx, screen["y"] + 458 * sy)
+        pg.mouse.down()
+        for x in (340, 400, 460):
+            pg.mouse.move(screen["x"] + x * sx, screen["y"] + 458 * sy); time.sleep(0.15)
+        pg.mouse.up(); time.sleep(0.5)
+        tap2(76, 458)                       # 完成
+        after = pg.evaluate("fetch('/scene').then(r=>r.json())")
+        banner = pg.locator("#paintErr").is_visible()
+        adjusted = after["menu"]["adj"][0]
+        if before != 1:
+            fails.append(f"微调没进入（mode={before}）")
+        if after["menu"]["mode"] != 0:
+            fails.append(f"点完成没回到列表（mode={after['menu']['mode']}）")
+        if after["menu"]["visible"] != 1:
+            fails.append("点完成把浮层关掉了（visible=0）")
+        if banner:
+            fails.append("页面报了 paint 错误：" + pg.locator("#paintErr").inner_text()[:120])
+        if adjusted == 0:
+            fails.append("微调值没保留（adj[0]=0，像是被重置）")
+        print(f"adjust round-trip: mode {before}->{after['menu']['mode']}, "
+              f"adj[0]={adjusted}, visible={after['menu']['visible']}, banner={banner}")
 
         # drag the strength slider to the left
         tap(520, 458)

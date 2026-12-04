@@ -101,6 +101,15 @@
   .usb input{accent-color:var(--accent);width:14px;height:14px;cursor:pointer}
   .usbhint{display:none;font-size:12px;color:#8f9aa6;background:#141a21;border:1px solid #263040;
        border-radius:7px;padding:7px 9px;margin-top:7px;line-height:1.6}
+  /* Fault-reproduction block: visually secondary to the operation buttons, so
+     it never reads as "step 0" of the normal flow. */
+  .paint-err{display:none;margin-top:10px;font-size:12.5px;line-height:1.7;
+       color:#ffd7c4;background:#2a1410;border:1px solid #7a3320;border-radius:8px;
+       padding:9px 11px}
+  .paint-err.show{display:block}
+  .paint-err .dim{color:#c08a72;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+  .repro{margin-top:14px;padding-top:11px;border-top:1px solid var(--line)}
+  .repro-h{font-size:11px;letter-spacing:.06em;color:#6d7b89;margin-bottom:2px}
   .usbhint.show{display:block}
   .upl{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   .upl label{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;
@@ -157,6 +166,7 @@
   <aside>
     <div class="card">
       <h2>操作 <span id="phaseBadge" class="badge">booting</span></h2>
+      <div class="paint-err" id="paintErr"></div>
       <div class="row">
         <button id="btnShutter">半按快门</button>
         <button id="btnTouch" disabled>轻触屏幕</button>
@@ -166,9 +176,6 @@
         <button id="btnReset">重启</button>
       </div>
       <div class="nextstep" id="nextStep">开机中…</div>
-      <label class="usb"><input type="checkbox" id="chkUsb">
-        <span>USB 连着相机（service mode）</span></label>
-      <div class="usbhint" id="usbHint">取景已挂起：点选仍会下发，但画面不刷新。拔线才看得到变色。</div>
       <ol class="steps" id="steps">
         <li data-k="boot">等开机完成</li>
         <li data-k="shutter">半按快门，激活触摸面板</li>
@@ -180,6 +187,19 @@
         <b>整机冻死（A7C-006 复现）</b><br>
         开机装载期间按了 MENU。真机上这一幕是 UI 僵住、只能拔电池。点「重启」重来，
         这次先等进度条走完。
+      </div>
+
+      <!-- Kept, but below the normal flow and labelled as a fault reproduction:
+           it freezes the finder on purpose, and someone who ticks it mid-run
+           will otherwise conclude the simulator is broken. -->
+      <div class="repro">
+        <div class="repro-h">故障复现（一般用不到）</div>
+        <label class="usb"><input type="checkbox" id="chkUsb">
+          <span>模拟「USB 连着相机」</span></label>
+        <div class="usbhint" id="usbHint">
+          真机插着 USB 时会进 service mode，取景被挂起：<b>点选照样下发，画面不刷新</b>。
+          拔线才看得到变色。这就是装机后"以为插件没生效"的常见原因。
+        </div>
       </div>
     </div>
 
@@ -396,6 +416,18 @@ function paint(s){
     if (s.clock + 1 < lastClock) return;     /* older than what we have */
     lastClock = s.clock;
   }
+  /* Fail fast and by name. Without this a missing field shows up twice removed
+   * from its cause -- e.g. "Cannot read properties of undefined" from deep in
+   * the drawing code, which is no help when the real answer is "this page is
+   * newer than the DLL that is serving it". */
+  if (!s || !s.menu || typeof s.menu.strength !== "number") {
+    throw new Error("scene 缺少 menu.strength —— 页面与 DLL 版本不一致"
+                    + "（服务端在跑旧构建？）");
+  }
+  if (typeof s.menu.mode !== "number") {
+    throw new Error("scene 缺少 menu.mode —— DLL 是旧构建，页面需要微调字段");
+  }
+
   scene = s;
   const next = s.slot < 0 ? 0 : s.slot;
   if (next !== lookSlot){ lookSlot = next; loadLook(next); }
@@ -445,20 +477,50 @@ function post(ev){
       const r = await fetch('/event', {method:'POST',
         headers:{'Content-Type':'application/json'}, body: JSON.stringify(ev)});
       const s = await r.json();
-      if (s.error) console.error(s.error); else paint(s);
+      if (s.error) console.error(s.error);
+      else { try{ paint(s); paintOk(); }catch(e){ paintFailed(e); } }
       return s;
     });
   return sendChain;
 }
 
 let pollBusy = false;
+let paintFails = 0;
+
+/* A paint failure used to be swallowed by the same catch that handles "server
+ * is restarting". That made any bad payload -- an old DLL without a field the
+ * page now reads, say -- freeze the screen with no message at all: the timers
+ * kept running, the canvas stopped changing, and nothing said why. It reads as
+ * a hang. So: network errors stay quiet (they are normal during a restart),
+ * but anything thrown *inside* paint() is surfaced after two in a row. */
+function paintFailed(err){
+  paintFails++;
+  if (paintFails < 2) return;
+  const el = $('paintErr');
+  if (!el) return;
+  el.classList.add('show');
+  el.innerHTML = '<b>画面停止更新</b><br>'
+    + '读到的状态和这个页面不匹配。多半是浏览器缓存了旧的页面，或者有另一个'
+    + '旧进程占着 8899。<br><b>先按 Ctrl+Shift+R 强刷</b>；不行就关掉控制台窗口重新启动。'
+    + '<br><span class="dim"></span>';
+  el.querySelector('.dim').textContent = String(err && err.message || err);
+}
+function paintOk(){
+  if (paintFails){ paintFails = 0; const el = $('paintErr'); if (el) el.classList.remove('show'); }
+}
+
 async function poll(){
   if (pollBusy || phase === 'boot' || phase === 'frozen') return;
   pollBusy = true;
+  let data = null;
   try{
     const r = await fetch('/scene');
-    paint(await r.json());
-  }catch(e){ /* server restarting */ }
+    data = await r.json();
+  }catch(e){ /* server restarting: normal, stay quiet */ }
+  if (data){
+    try{ paint(data); paintOk(); }
+    catch(e){ paintFailed(e); }
+  }
   pollBusy = false;
 }
 

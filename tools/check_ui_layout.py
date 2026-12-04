@@ -627,6 +627,25 @@ def main():
     else:
         print("   ok: press anywhere in the bar band counts as grabbing the knob")
 
+    print("13p) the page readout stays inside its own half of the card")
+    # The card is two widths now: full for 完成, split for 1/4 + 微调. Centring
+    # on the FULL card put "1/4" at 48..104 while its half ends at 72 -- the text
+    # spilled across the divider and sat on 微调 (client screenshot).
+    xh = need("PAGE_LABEL_X_HALF")
+    xf = need("PAGE_LABEL_X_FULL")
+    lw = need("PAGE_LABEL_W")
+    mid = need("PAGE_CARD_MID")
+    if xh + lw > mid - 4:
+        fail(f"page readout spans {xh}..{xh + lw}, but its half ends at {mid - 4}: "
+             f"the text would cross the divider and cover 微调")
+    elif xf + lw > need("PAGE_CARD_X1"):
+        fail(f"完成 spans {xf}..{xf + lw}, past the card edge")
+    elif "PAGE_LABEL_X_FULL, PAGE_LABEL_Y" not in ui_text:
+        fail("微调 mode does not centre 完成 on the full card")
+    else:
+        print(f"   ok: 1/4 at {xh}..{xh + lw} inside its half (ends {mid - 4}); "
+              f"完成 centred on the full card")
+
     print("13o) no key is drawn that can never act")
     # A visible key that does nothing reads as broken. Preset mode with one page
     # hides the paging keys entirely; the list keeps its fixed origin so the

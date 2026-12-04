@@ -1,6 +1,6 @@
 """Local simulator server: click the real overlay in a browser.
 
-    python sim/server.py            # then open http://127.0.0.1:8899
+    python sim/server.py            # then open http://127.0.0.1:8900
 
 The page is only a canvas + event source. Every click, every MENU hold and the
 clock advance go through sim/build/a7c_sim.dll, which contains the shipping
@@ -22,7 +22,13 @@ sys.path.insert(0, str(HERE))
 from simlib import Sim  # noqa: E402
 import grade as grade_mod  # noqa: E402
 
-HOST, PORT = "127.0.0.1", 8899
+# 8900, not 8899: this repo was split out of the main project, whose own
+# simulator still defaults to 8899. Both listening on the same port means the
+# page silently talks to whichever started first -- and since the two trees can
+# be at different versions, the result is a page reading fields the other DLL
+# does not have. That shows up as a screen that stops updating for no stated
+# reason. A separate default makes the collision impossible.
+HOST, PORT = "127.0.0.1", 8900
 TICK_MS = 16
 
 _sim = Sim()
@@ -329,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
 def _already_serving(port, timeout=1.0):
     """(is_simulator, root_of_that_instance) for whatever answers on this port.
 
-    The root matters: two checkouts of this repo both default to 8899, and the
+    The root matters: two checkouts of this repo can both be pointed at one
     second one used to bind-fail and exit "already running", so every request
     silently went to the *other* copy -- with a different lut/ directory. That
     is a very confusing hour. So report which tree is actually serving.
@@ -375,13 +381,13 @@ def main():
             print("  WARNING: that instance does not report which tree it serves")
             print("           (older copy?). If your edits seem to do nothing,")
             print("           stop it and start this one:")
-            print("           python sim/server.py 8900")
+            print("           python sim/server.py 8901")
         elif Path(root) != Path(mine):
             print("  WARNING: that instance serves a DIFFERENT checkout:")
             print(f"           it   = {root}")
             print(f"           this = {mine}")
             print("  Requests hit THAT tree, not this one.")
-            print("  Stop it first, or use another port: python sim/server.py 8900")
+            print("  Stop it first, or use another port: python sim/server.py 8901")
         _open_browser(url)
         return 0
 
@@ -389,7 +395,7 @@ def main():
         srv = ThreadingHTTPServer((HOST, port), Handler)
     except OSError as exc:
         print(f"cannot bind {HOST}:{port} -> {exc}", file=sys.stderr)
-        print("another program is using that port; try: python sim/server.py 8900", file=sys.stderr)
+        print("another program is using that port; try: python sim/server.py 8901", file=sys.stderr)
         return 2
 
     print(f"A7C host simulator: {url}   (Ctrl+C to stop)")

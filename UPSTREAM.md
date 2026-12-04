@@ -60,7 +60,7 @@ cd ../A7C滤镜 && vim src/look_menu.h        # 1. 在主项目改
 cd "../α7C LOOK Picker 主机仿真器"
 python tools/sync_overlay.py --from ../A7C滤镜 --allow-dirty   # 2. 同步
 python sim/build.py --force                  # 3. 重建
-python sim/server.py 8899 --open             # 4. 看
+python sim/server.py 8900 --open             # 4. 看
 python sim/scenarios.py                      # 5. 回归
 ```
 

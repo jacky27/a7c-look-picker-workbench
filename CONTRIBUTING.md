@@ -26,8 +26,8 @@ python tools/check_ship_parity.py   # 出货字节必须与主项目一致
 
 浏览器冒烟（可选，需 playwright）：
 ```bash
-python sim/server.py 8899 &
-python sim/check_page.py 8899
+python sim/server.py 8900 &
+python sim/check_page.py 8900
 ```
 
 **任何一条红了都不要提交。**

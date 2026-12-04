@@ -33,7 +33,7 @@ import render                  # noqa: E402
 
 OUT = HERE / "build"
 LUT_DIR = HERE.parent / "lut"   # <repo>/lut, same place the README points at
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8899
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8900
 BASE_URL = f"http://127.0.0.1:{PORT}"
 
 
@@ -103,7 +103,7 @@ def main():
     try:
         api("/scene")
     except Exception:
-        print("[SKIP ] 服务器未运行，跳过 /lut 接线检查（python sim/server.py 8899）")
+        print("[SKIP ] 服务器未运行，跳过 /lut 接线检查（python sim/server.py 8900）")
     else:
         target = LUT_DIR / "13.cube"
         shutil.copy(LUT_DIR / "velvia_demo.cube", target)

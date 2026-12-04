@@ -78,7 +78,7 @@
 python -m pip install pillow
 python -m pip install ziglang     # 编 DLL 需要 C 编译器，zig 最省事
 python sim/build.py
-python sim/server.py 8899 --open
+python sim/server.py 8900 --open
 ```
 
 Windows 双击 `run_sim.cmd` 也行，它会自己检查依赖。

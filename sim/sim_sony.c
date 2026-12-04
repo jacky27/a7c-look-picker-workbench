@@ -348,11 +348,14 @@ int sim_scene(char *buf, int cap) {
     o += snprintf(buf + o, cap - o,
                   "{\"attach\":%d,\"tick\":%u,\"applies\":%d,\"slot\":%d,\"packed\":%u,"
                   "\"menu\":{\"visible\":%d,\"page\":%d,\"sel\":%d,\"selected\":%d,"
-                  "\"strength\":%d,\"btn\":%d,\"dragging\":%d,\"touching\":%d},"
+                  "\"strength\":%d,\"btn\":%d,\"dragging\":%d,\"touching\":%d,"
+                  "\"mode\":%d,\"field\":%d,\"adj\":[%d,%d,%d,%d,%d]},"
                   "\"dbg\":[%u,%u,%u,%u,%u,%u,%u,%u],\"nodes\":[",
                   g_attach_rc, g_now, g_applies, g_last_slot, g_last_packed,
                   m->visible, m->page, m->sel, m->selected,
                   m->strength, m->btn, m->dragging, m->touching,
+                  m->mode, m->field,
+                  m->adj[0], m->adj[1], m->adj[2], m->adj[3], m->adj[4],
                   a7c_look_dbg_v1[0], a7c_look_dbg_v1[1], a7c_look_dbg_v1[2],
                   a7c_look_dbg_v1[3], a7c_look_dbg_v1[4], a7c_look_dbg_v1[5],
                   a7c_look_dbg_v1[6], a7c_look_dbg_v1[7]);

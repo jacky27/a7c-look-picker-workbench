@@ -52,7 +52,17 @@
  * strip column, so the readout moved back into the bar's left end.
  */
 #define PAGE_LABEL_W 56
-#define PAGE_LABEL_X ((STRIP_X1 - PAGE_LABEL_W) / 2)   /* centred in the card */
+/* The card is no longer one width: 微调 mode uses its full extent for 完成,
+ * 列表 mode splits it into page readout + 微调 key. Centring on the FULL card
+ * therefore put "1/4" at 48..104 while its half ends at 72 -- the text spilled
+ * 32 px across the divider and sat on top of 微调 (client screenshot).
+ * Each mode now centres inside the half it actually occupies. */
+#define PAGE_LABEL_X_FULL ((PAGE_CARD_X0 + PAGE_CARD_X1 - PAGE_LABEL_W) / 2)
+#define PAGE_CARD_MID 76      /* left edge of the 微调 key in 列表 mode */
+/* Single line on purpose: the layout checker reads simple `#define NAME value`
+ * lines, and a backslash continuation is invisible to it. */
+#define PAGE_LABEL_X_HALF (PAGE_CARD_X0 + (PAGE_CARD_MID - 4 - PAGE_CARD_X0 - PAGE_LABEL_W) / 2)
+#define PAGE_LABEL_X PAGE_LABEL_X_HALF   /* kept for the existing call sites */
 #define PAGE_LABEL_Y (SLIDER_TRACK_Y - 11)             /* lines up with the bar */
 
 /* The bar reads:  弱 ====O====  强

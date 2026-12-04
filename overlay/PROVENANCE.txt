@@ -7,9 +7,9 @@ commit  2939bbc
 source  E:\插件编程\A7C滤镜
 
 files:
-  look_ui.c      sha256:d14335a50f7005f9  41457 B
+  look_ui.c      sha256:71b0640452eaf212  41462 B
   look_menu.c    sha256:f6a63dfe8cde8d91  13127 B
-  look_menu.h    sha256:4f1a40218bd2ead5  13242 B
+  look_menu.h    sha256:0e143db22ba5692a  14030 B
 
 WARNING: these files had uncommitted changes upstream when copied:
   src/look_ui.c  (M src/look_ui.c)

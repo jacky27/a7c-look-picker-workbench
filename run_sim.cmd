@@ -8,7 +8,7 @@ title a7C LOOK Picker - host simulator
 
 echo ============================================
 echo  a7C LOOK Picker - host simulator
-echo  Address: http://127.0.0.1:8899
+echo  Address: http://127.0.0.1:8900
 echo.
 echo  Keep this window open. Ctrl+C or close it
 echo  stops the server.
@@ -46,7 +46,7 @@ if not exist "sim\build\a7c_sim.dll" (
   echo.
 )
 
-python sim\server.py 8899 --open
+python sim\server.py 8900 --open
 if errorlevel 1 (
   echo.
   echo Server exited with an error - see the messages above.
