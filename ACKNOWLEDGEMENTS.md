@@ -1,114 +1,60 @@
 # 致谢
 
-这个仓库是站在别人肩膀上的。它不是从零开始的东西，
-只是把一件事做短了十分钟——而让这件事**可能**发生的，是下面这些人的工作。
+## 这个仓库存在的唯一理由
 
-## 首先，这个仓库是为了它而存在的
+### [@harrisonzhenghanyu-web](https://github.com/harrisonzhenghanyu-web) —— [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)
 
-### **[a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)**
+**没有他，这里所有代码都没有意义。**
 
-**这个仓库存在的唯一理由，就是那个项目。**
+他把原生浮层真的塞进了 α7C：画进相机的合成器、让电阻屏的触摸坐标对上控件、
+在开机那 37 秒里找到能挂上去的时刻、还得保证用户拔电池能救回来。
+这些没有一件是"照着文档写代码"能完成的。
 
-不是为了展示仿真技术，不是为了做一个"通用相机 UI 工具"，
-也不是因为写个模拟器有意思。是因为那个项目需要有人把
-"改一行要等十五分钟"这件事解决掉，而这件事刚好可以由一个仓库承担。
+**这个仓库里 100% 的绘制代码、命中判定、状态机，都是他写的。**
+这里只换了个运行环境。功劳是他的；如果我的环境配错了、看起来像浮层的 bug，
+那也是我的问题。
 
-没有它，下面所有代码都没有意义。
+## 更上游
 
-它做的事，是把原生浮层真的塞进 α7C 里：
-长按 MENU 唤出、点一行即时换 look、18 档、开机自启、不碰机身固件文件。
+### [@dino2048](https://github.com/dino2048) —— [ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT)
 
-听起来是一句话，做起来是另一回事。把 UI 画在相机的合成器上、
-让电阻屏的触摸坐标能对上控件、在开机那 37 秒的窗口里找到能挂上去的时刻、
-还得保证用户拔电池能救回来——这些没有一件是"照着文档写代码"能完成的。
+成像侧的起点：`FD_*` 控制协议、`zvc_pack_adjust` 的位布局、18 档目录与槽位命名。
+浮层能"换 look"，是因为他先把内核通道趟通了。
 
-**所以：这个仓库里 100% 的绘制代码、命中判定、状态机，都是那一边写的。**
-这里只给它换了个能跑的环境。功劳是他们的；如果我的环境配错了，
-看起来像浮层的 bug，那也是我的问题，不是他们的。
+### [@PCIEARIA](https://github.com/PCIEARIA) —— [A6400-Extra-Menu](https://github.com/PCIEARIA/A6400-Extra-Menu)
 
-## 还有更上游
+注入机制的来源。`native_ui_load_*.c`、`native_start.S` 那些
+"把代码送进正在运行的相机进程"的东西是他先做出来的。
 
-α7C LOOK Picker 自己也是移植工程，它的地基在这几位这里：
+而且在他真的把菜单点出来之前，"给索尼相机加个浮层"听起来像痴人说梦。
 
-### [ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT) —— dino2048
+### [@ivica00](https://github.com/ivica00)
 
-> **许可核对提示**：该仓库的主许可是 **GPL-3.0**（`LICENSE` 全文为 GNU GPL v3），
-> 只有 `licenses/` 下两个内置组件是 MIT（Sony-PMCA-RE、zv-e10-toolkit）。
-> 主项目的 `NOTICE` 把它整体记为「MIT」，**这一条对不上**。
-> 本仓库不含该项目的任何代码（没有 `vendor/`），所以不受影响；
-> 但主项目若分发了 `zvc_fl4.ko`，需要重新核对授权并补上 GPL 声明。
+BIONZ X 的 96 点 Gamma 结构、色彩模块与调试方法。逆向工作的地图。
 
-**整个成像侧的起点。**
-
-- `FD_*` 那七个控制协议的语义
-- `zvc_pack_adjust` 的位布局（哪个字段占几位、中性值为什么是 9 不是 0）
-- 18 档目录与槽位命名
-- α7C 的 `zvc_fl4.ko` 是它的移植件
-
-这个仓库的浮层能"换 look"，是因为那一边先把内核通道趟通了。
-顺带一提：`sim/cube.py` 那种三线性插值的写法，也是照着这条线的思路来的。
-
-### [A6400 Extra-Menu](https://github.com/PCIEARIA/A6400-Extra-Menu) —— PCIEARIA
-
-**注入机制的来源。**
-
-`native_ui_load_*.c`、`native_start.S`、`native_ui_trampoline.S` 这些
-"把一段代码送进正在运行的相机进程里"的东西，是它先做出来的。
-α7C 这边改的是入口符号和几个运行时地址，骨架是人家的。
-
-而且它证明了这条路能走通——在有人真的把菜单点出来之前，
-"给索尼相机加个浮层"听起来像痴人说梦。
-
-### [sony-a6400-research](https://github.com/ivica00/sony-a6400-research) —— ivica00
-
-BIONZ X 的 96 点 Gamma 结构、色彩模块与调试方法。
-这些是逆向工作的地图，没有地图只能硬撞。
-
-### 以及那些把相机拆开来看的人
+### 还有把相机拆开来看的人
 
 `751K/sony-look-bridge`、`Erlla/sony-a7m4-custom-firmware`、
 `QAQLeonard/a7c2-tools`、`Hearts-Ace/sony-a7r5-custom-firmware`、
-`Jannchie/llr`、`chocotan` 的 QEMU 工作……
+`Jannchie/llr`……完整名单在主项目的 `NOTICE` 里。
 
-名单在主项目的 `NOTICE` 里。这里只是想说：
 **这些东西没有一件是官方文档教的。** 每一条都对应某个人拿自己的相机当试验品，
 可能还废掉过一两台。
 
-## 关于这个仓库本身
-
-如果说这里有什么值得谢的，大概是这个想法本身：
-**"改一行版式要等十五分钟"这件事不该被忍受。**
-
-把它变成十秒，不是因为技术难，而是因为有人愿意先停下来问一句
-"我们非得每次都用真机验吗"。
-
-这个仓库就是把那句话写成了代码。
-
 ---
 
-## 如果这里冒犯到你
-
-这个仓库可能有不准确、不完整、或者把功劳说错的地方。
-如果上面某一位的贡献被写得轻了、写偏了，或者你根本不该出现在这份名单里
-（或者该出现却没出现），请开 issue 告诉我，我会改。
-
 **归功这件事，宁可多给，不能少给。**
+如果上面某位的贡献被写轻了、写偏了，或者该出现却没出现，
+请开 issue 告诉我，我会改。
 
-## 许可一致性
-
-上述项目的授权各自独立，本仓库不改变它们：
+## 许可
 
 | 项目 | 许可 |
 |---|---|
 | a7c-look-picker | PolyForm Noncommercial 1.0.0 |
 | A6400 Extra-Menu | PolyForm Noncommercial 1.0.0 |
-| ZV-E10-Custom-LUT | **GPL-3.0**（主许可；`licenses/` 下两个组件为 MIT） |
-| sony-a6400-research | MIT（据主项目 `NOTICE`；原仓库已重定向，未能直接核对） |
+| ZV-E10-Custom-LUT | **GPL-3.0**（主许可，仅 `licenses/` 下两个组件为 MIT） |
 
-本仓库的新增代码（`sim/`、`tools/`）依 PolyForm Noncommercial 1.0.0 提供，
-与它消费的浮层代码保持一致。详见 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)。
-
----
-
-**Sony、α7C、ILCE-7C、BIONZ 是索尼公司的商标。
-本项目与索尼公司没有任何关联，也未获其授权或认可。**
+> ⚠️ 主项目 `NOTICE` 把 ZV-E10-Custom-LUT 记为 MIT，与该仓库实际许可 GPL-3.0 不符。
+> 本仓库不含它的任何代码（没有 `vendor/`），不受影响；主项目若分发了
+> `zvc_fl4.ko`，需重新核对 —— GPL-3.0 是 copyleft，与 PolyForm Noncommercial 不兼容。
