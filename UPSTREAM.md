@@ -4,7 +4,23 @@
 [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) 的桌面工具。
 主项目负责装进相机，这里负责在电脑上先看到它。
 
-## 只复制三个文件
+## 两种接线方式
+
+### 直连主项目（推荐，日常开发用这个）
+
+主项目的 `src/look_ui.c` 自己就带着全部 `#ifdef A7C_SIM` 块，所以它**能直接编成仿真 DLL**，
+一个字节都不用复制：
+
+```bash
+python sim/build.py --from ../A7C滤镜     # 或设 A7C_UPSTREAM
+```
+
+零副本 = 零漂移。改完主项目源码，直接 `build.py --force` 就能看到，中间没有"同步"这一步。
+
+版本对不上、`overlay/` 落后、`PROVENANCE.txt` 记的是脏树 —— 这些问题在直连模式下都不存在，
+因为不存在第二份文件。
+
+### 副本兜底（没有主项目时）
 
 ```
 主项目                             本仓库
@@ -12,6 +28,9 @@ src/look_ui.c          ──copy──▶  overlay/look_ui.c      绘制
 src/look_menu.c        ──copy──▶  overlay/look_menu.c    状态机
 src/look_menu.h        ──copy──▶  overlay/look_menu.h    几何常量
 ```
+
+用于裸 clone、CI、或者只想看某一版的界面而不想 clone 主项目。
+`build.py` 找不到主项目时自动用它，并打印 `overlay copy`。
 
 **不复制**：注入器、`vendor/zvc_fl4.ko`、`boot/`、`dist/*.so`。
 仿真器用不到，混进来会让人误以为这里能刷机。
@@ -30,12 +49,17 @@ python tools/sync_overlay.py --from-url https://raw.githubusercontent.com/harris
 | 写 `overlay/PROVENANCE.txt` | 记来源 commit + 每个文件摘要 |
 | `--from-url` | 不必 clone 主项目也能看某版长什么样 |
 
+**只在直连用不上、必须用副本时才需要这一节。** 此时 `--check` 报
+"uncommitted changes upstream" 是正常的 —— 它说的是主项目工作树脏
+（`PROVENANCE.txt` 里也写着），不是副本坏了。真要比对内容，看
+`check_ship_parity.py`：它比的是编译产物，不是文件摘要，脏工作树也照样能给出结论。
+
 **别在这里改 `overlay/`。** 打了补丁，副本和真机就分叉，
 而分叉没有任何东西会提醒你 —— 除非跑 `check_ship_parity.py`。
 
 ## 仿真器怎么用那些代码
 
-**原样编译**：`zig cc -DA7C_SIM`，一行逻辑都不重写。
+**原样编译**：`zig cc -DA7C_SIM`，一行逻辑都不重写。直连模式下编的就是主项目 `src/` 本身。
 
 **只换掉相机提供的东西**（`sim/sim_sony.c`）：
 
@@ -55,14 +79,24 @@ python tools/sync_overlay.py --from-url https://raw.githubusercontent.com/harris
 
 ## 改版式的循环
 
+直连模式少一步 —— 没有"同步"：
+
 ```bash
 cd ../A7C滤镜 && vim src/look_menu.h        # 1. 在主项目改
 cd "../α7C LOOK Picker 主机仿真器"
-python tools/sync_overlay.py --from ../A7C滤镜 --allow-dirty   # 2. 同步
-python sim/build.py --force                  # 3. 重建
-python sim/server.py 8900 --open             # 4. 看
-python sim/scenarios.py                      # 5. 回归
+python sim/build.py --force                  # 2. 重建（直接编主项目源码）
+python sim/server.py 8900 --open             # 3. 看
+python sim/scenarios.py                      # 4. 回归
 ```
+
+用副本时要多一步，而且**只在发布自包含版本前需要**：
+
+```bash
+python tools/sync_overlay.py --from ../A7C滤镜 --allow-dirty   # 副本跟着主项目走
+```
+
+> 注意顺序：`sync_overlay.py` 会把主项目文件覆盖到 `overlay/`。
+> 如果你刚在 `overlay/` 里手动改过什么，这一步会抹掉它 —— 那本来也不该改。
 
 ## 一个真实教训
 

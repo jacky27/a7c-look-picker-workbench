@@ -40,6 +40,7 @@
 | **看真的** | 布局不是前端重画的：C 代码把每个控件的位置/颜色/文字吐成 JSON，前端照着画 |
 | **换自己的图** | 加载任意 JPG/PNG，18 档全部按你的照片重新出图 |
 | **用真 LUT** | `.cube` 按槽号丢进 `lut/`，那一档就用真正的 3D LUT（三线性插值） |
+| **微调看得见** | 对比度 / 饱和度 / 高光 / 阴影 / 淡出五条真的改画面，不只是下发数字（幅度是近似，见 RISKS） |
 | **跑回归** | 7 套自检，版式/时序/成像/字节一致性都能断言 |
 
 ### 界面分三块
@@ -81,6 +82,15 @@ python sim/server.py 8900 --open
 
 Windows 双击 `run_sim.cmd` 也行，它会自己检查依赖。
 
+**编的是主项目的源码。** `sim/build.py` 找到 `../A7C滤镜` 就直接编它的 `src/`，
+只有找不到时才退回 `overlay/` 副本：
+
+```bash
+python sim/build.py --from ../A7C滤镜     # 或设 A7C_UPSTREAM
+```
+
+每次都会打印实际用了哪份。改浮层时这一行能省掉半小时。
+
 ### 操作顺序不能跳
 
 1. **等开机走完** —— 这期间按 MENU 会冻屏，是 A7C-006 的真实故障
@@ -117,15 +127,18 @@ python tools/check_ui_layout.py    # 布局常量
 python tools/check_ship_parity.py  # 出货字节一致性
 ```
 
-最后一条值得单独说：它用 ARM 工具链分别编译 `overlay/` 和主项目 `src/`，
-比对 `.text` + `.rodata` + `.data`：
+最后一条值得单独说：它用主项目 `src/build_look_ui.py` 的编译参数编 `overlay/`，
+再跟主项目 `build/*.o` 逐字节比对 —— 那是真正被打进 `.so` 的目标文件：
 
 ```
-[OK   ] look_ui.c       6410 B shipped bytes identical
-[OK   ] look_menu.c     1004 B shipped bytes identical
+[OK   ] look_ui.c       15884 B object identical to the shipped one
+[OK   ] look_menu.c      5172 B object identical to the shipped one
 ```
 
-**这是"跑真代码"这句话的凭证。** 在这里偷改一个颜色值，它会直接指到那个字节。
+**这是"跑真代码"这句话的凭证。** 在这里偷改一个颜色值，它会直接指名
+`.rodata.C_ACCENT` 的第几个字节。
+
+（早期版本用 `-O2 -marm` 自造构建，比对的是从不存在的产物；结论对，证据不对。）
 
 ## 会写代码的话
 

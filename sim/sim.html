@@ -293,28 +293,34 @@ let plateStamp = 0;
 const imgLive = new Image();
 imgLive.src = `/plate/0.jpg?t=0`;
 
-const gradeCache = new Map();       /* key: `${slot}:${plateStamp}` */
+const gradeCache = new Map();       /* key: `${slot}:${stamp}:${adj}` */
 let imgLook = null;
+let lookAdj = '0,0,0,0,0';
 
 function reloadPlates(){
   plateStamp = (scene && scene.plate && scene.plate.stamp) || plateStamp;
   gradeCache.clear();
+  liveKey = lookKey = null;      /* the paint-skip keys must not survive a swap */
   imgLook = null;
-  imgLive.onload = () => { drawLive(); if (lookSlot > 0) loadLook(lookSlot); };
+  imgLive.onload = () => { drawLive(true); if (lookSlot > 0) loadLook(lookSlot); };
   imgLive.src = `/plate/0.jpg?t=${plateStamp}`;
   if (lookSlot > 0) loadLook(lookSlot);
 }
 
 function loadLook(slot){
-  if (slot <= 0){ imgLook = null; drawLook(); return; }
-  const key = `${slot}:${plateStamp}`;
-  if (gradeCache.has(key)){ imgLook = gradeCache.get(key); drawLook(); return; }
+  /* Slot 0 still needs the fields: 微调 with 原色 must move the picture, or the
+     five rows look like dead controls. Before this, adj was sent only in the
+     packed word and the preview never changed -- the biggest gap between what
+     the page showed and what it claimed to show. */
+  const adj = lookAdj && lookAdj !== '0,0,0,0,0' ? `&adj=${lookAdj}` : '';
+  const key = `${slot}:${plateStamp}:${lookAdj}`;
+  if (gradeCache.has(key)){ imgLook = gradeCache.get(key); drawLook(true); return; }
   const im = new Image();
   im.onload = () => {
     gradeCache.set(key, im);
-    if (slot === lookSlot){ imgLook = im; drawLook(); }
+    if (`${slot}:${lookAdj}` === `${lookSlot}:${lookAdj}`) { imgLook = im; drawLook(true); }
   };
-  im.src = `/plate/${slot}.jpg?t=${plateStamp}`;
+  im.src = `/plate/${slot}.jpg?t=${plateStamp}${adj}`;
 }
 
 /* Must match grade.strength_blend(): 1 -> 25 %, 10 -> 100 %.
@@ -331,23 +337,59 @@ function drift(){
           Math.cos(t * 0.53) * 1.3 + Math.cos(t * 2.3) * 0.5];
 }
 
-function drawLive(){
+/* The viewfinder image is pushed into the canvas ONCE per change and then only
+ * translated. Drawing it every animation frame meant two 644x484 scaled bitmaps
+ * at 60 fps for a picture that had not changed, which is what made the page feel
+ * wedged. Nothing here depends on time except the handheld drift, and that is a
+ * 1-2 px shift, so it goes on the ELEMENT as a transform where the compositor
+ * handles it for free.
+ *
+ * `*Key` is what was last painted; when it still matches, the frame is skipped. */
+let liveKey = null, lookKey = null;
+
+function applyDrift(){
+  const s = screenEl.clientWidth ? screenEl.clientWidth / 640 : 1;
+  const [dx, dy] = drift();
+  const tf = `translate(${(dx * s).toFixed(2)}px, ${(dy * s).toFixed(2)}px)`;
+  cvLive.style.transform = tf;
+  cvLook.style.transform = tf;
+}
+
+function drawLive(force){
+  const key = imgLive.src + '|' + (imgLive.complete ? imgLive.naturalWidth : 0);
+  if (!force && key === liveKey) return;
   ctxLive.setTransform(2,0,0,2,0,0);
   ctxLive.fillStyle = '#000';
   ctxLive.fillRect(0, 0, 640, 480);
   if (imgLive.complete && imgLive.naturalWidth){
-    const [dx, dy] = drift();
-    ctxLive.drawImage(imgLive, dx - 2, dy - 2, 644, 484);
+    ctxLive.drawImage(imgLive, -2, -2, 644, 484);
   }
+  liveKey = key;
 }
 
-function drawLook(){
+function drawLook(force){
+  /* Alpha is baked in at paint time: the blend only changes while the slider
+   * moves or the phone is re-uploaded, so a per-frame globalAlpha write was
+   * pointless work. */
+  const key = `${lookSlot}|${plateStamp}|${imgLook ? imgLook.src : ''}|` +
+              `${lookAdj}|${strengthBlend(lookStrength).toFixed(4)}`;
+  if (!force && key === lookKey) return;
+
   ctxLook.setTransform(2,0,0,2,0,0);
   ctxLook.clearRect(0, 0, 640, 480);
-  if (!imgLook || lookSlot === 0) return;
-  const [dx, dy] = drift();
+  lookKey = key;
+  if (!imgLook) return;
+  /* Two different relationships, and conflating them hid the fields entirely:
+       slot > 0        the look, mixed in at `strength`
+       slot == 0       no look, but 微调 still applies -- an opacity blend
+                       against nothing would erase it, so it is drawn whole. */
+  if (lookSlot === 0){
+    if (lookAdj === '0,0,0,0,0') return;
+    ctxLook.drawImage(imgLook, -2, -2, 644, 484);
+    return;
+  }
   ctxLook.globalAlpha = strengthBlend(lookStrength);
-  ctxLook.drawImage(imgLook, dx - 2, dy - 2, 644, 484);
+  ctxLook.drawImage(imgLook, -2, -2, 644, 484);
   ctxLook.globalAlpha = 1;
 }
 
@@ -401,7 +443,13 @@ function paint(s){
 
   scene = s;
   const next = s.slot < 0 ? 0 : s.slot;
-  if (next !== lookSlot){ lookSlot = next; loadLook(next); }
+  /* 微调 changes the picture, so a field edit has to refetch -- the plate is
+     graded server-side. Keyed on the joined values, so dragging the slider
+     reuses an already-fetched frame instead of re-requesting on every pixel. */
+  const adjKey = (s.menu.adj || []).join(',');
+  if (next !== lookSlot || adjKey !== lookAdj){
+    lookSlot = next; lookAdj = adjKey; loadLook(next);
+  }
   lookStrength = s.menu.strength;
   drawUI(); drawLook();
 
@@ -441,56 +489,88 @@ function paint(s){
    promise chain: the next request only starts after the previous one answered. */
 let sendChain = Promise.resolve();
 
+/* Every request gets a deadline. Without one, a wedged server leaves the fetch
+ * pending forever: the page keeps its last frame, the send chain stops moving,
+ * and taps pile up behind a promise that will never settle. A timeout turns
+ * that into a rejection the chain already knows how to handle. */
+function timedFetch(url, opts, ms){
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  return fetch(url, {...opts, signal: ac.signal})
+    .finally(() => clearTimeout(timer));
+}
+
 function post(ev){
   sendChain = sendChain
     .catch(() => {})
     .then(async () => {
-      const r = await fetch('/event', {method:'POST',
-        headers:{'Content-Type':'application/json'}, body: JSON.stringify(ev)});
+      const r = await timedFetch('/event', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify(ev)}, 4000);
       const s = await r.json();
       if (s.error) console.error(s.error);
-      else { try{ paint(s); paintOk(); }catch(e){ paintFailed(e); } }
+      else { try{ paint(s); banner.clear(); }catch(e){ banner.show('paint', e); } }
       return s;
-    });
+    })
+    /* One failed round trip must not poison the chain. Marking it lets the page
+     * say what is wrong instead of showing a frozen-but-plausible frame. */
+    .catch(err => { banner.show('link', err); return null; });
   return sendChain;
 }
 
 let pollBusy = false;
+let pollFails = 0;
 let paintFails = 0;
 
 /* A paint failure used to be swallowed by the same catch that handles "server
- * is restarting". That made any bad payload -- an old DLL without a field the
- * page now reads, say -- freeze the screen with no message at all: the timers
- * kept running, the canvas stopped changing, and nothing said why. It reads as
- * a hang. So: network errors stay quiet (they are normal during a restart),
- * but anything thrown *inside* paint() is surfaced after two in a row. */
-function paintFailed(err){
-  paintFails++;
-  if (paintFails < 2) return;
-  const el = $('paintErr');
-  if (!el) return;
-  el.classList.add('show');
-  el.innerHTML = '<b>画面停止更新</b><br>'
-    + '读到的状态和这个页面不匹配。多半是浏览器缓存了旧的页面，或者有另一个'
-    + '旧进程占着 8899。<br><b>先按 Ctrl+Shift+R 强刷</b>；不行就关掉控制台窗口重新启动。'
-    + '<br><span class="dim"></span>';
-  el.querySelector('.dim').textContent = String(err && err.message || err);
-}
-function paintOk(){
-  if (paintFails){ paintFails = 0; const el = $('paintErr'); if (el) el.classList.remove('show'); }
-}
+ * is restarting". Any bad payload -- an old DLL without a field this page now
+ * reads, say -- froze the canvas with no message: timers kept running, the
+ * picture stopped changing, nothing said why. That is indistinguishable from a
+ * hang. So network trouble and bad data are reported separately, both after
+ * enough evidence to not cry wolf during a restart. */
+const banner = {
+  shown: null,
+  show(kind, err){
+    const el = $('paintErr');
+    if (!el) return;
+    if (kind === 'paint'){
+      if (++paintFails < 2) return;
+    }
+    this.shown = kind;
+    el.classList.add('show');
+    el.innerHTML = kind === 'paint'
+      ? '<b>画面停止更新</b><br>读到的状态和这个页面不匹配。多半是浏览器缓存了旧页面，'
+        + '或者 8900 上跑着另一个旧进程。<br><b>先按 Ctrl+Shift+R 强刷</b>；'
+        + '不行就关掉控制台窗口重新启动。<br><span class="dim"></span>'
+      : '<b>与服务失联</b><br>点了没反应是因为请求没回来。看看启动服务的那个'
+        + '控制台窗口是否还在跑。<br><span class="dim"></span>';
+    const dim = el.querySelector('.dim');
+    if (dim) dim.textContent = String((err && err.message) || err || kind);
+  },
+  clear(){
+    const el = $('paintErr');
+    if (el) el.classList.remove('show');
+    paintFails = 0;
+    this.shown = null;
+  },
+};
 
 async function poll(){
   if (pollBusy || phase === 'boot' || phase === 'frozen') return;
   pollBusy = true;
   let data = null;
   try{
-    const r = await fetch('/scene');
+    const r = await timedFetch('/scene', {}, 3000);
     data = await r.json();
-  }catch(e){ /* server restarting: normal, stay quiet */ }
+  }catch(e){
+    /* One miss is a restart in progress. Three in a row means the server is
+     * really gone, and saying so beats a stale frame that looks live. A paint
+     * error is not overwritten here: that one needs a reload, not patience. */
+    if (++pollFails >= 3 && banner.shown !== 'paint') banner.show('link', e);
+  }
   if (data){
-    try{ paint(data); paintOk(); }
-    catch(e){ paintFailed(e); }
+    pollFails = 0;
+    try{ paint(data); banner.clear(); }
+    catch(e){ banner.show('paint', e); }
   }
   pollBusy = false;
 }
@@ -498,6 +578,7 @@ async function poll(){
 /* ---------- animation loop ---------- */
 function loop(){
   bootTick(); drawLive(); drawLook();
+  applyDrift();        /* 1-2 px handheld shake, handled by the compositor */
   requestAnimationFrame(loop);
 }
 loop();
@@ -606,7 +687,7 @@ $('btnReset').onclick = async () => {
   $('bootBar').style.width = '0%';
   $('bootPhase').textContent = '开机…';
   bootT0 = performance.now();
-  lookSlot = 0; lookStrength = 10; imgLook = null;
+  lookSlot = 0; lookStrength = 10; imgLook = null; lookAdj = '0,0,0,0,0';
   ctxLook.clearRect(0, 0, 640, 480);
   await post({type:'reset'});
   setPhase('boot');

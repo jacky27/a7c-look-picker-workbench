@@ -7,15 +7,18 @@ clock advance go through sim/build/a7c_sim.dll, which contains the shipping
 src/look_ui.c and src/look_menu.c compiled with A7C_SIM. So what you poke at is
 the real state machine and the real draw code -- not a JavaScript re-model of it.
 """
+import hashlib
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -50,6 +53,45 @@ _plates_lock = threading.Lock()
 # needs lossless (flat graphics), ask for it with /plate/N.png.
 PLATE_QUALITY = 88
 
+# Graded plates are pure functions of (base image, slot, strength-1, adjust,
+# lut stamp), and the 640x480 result costs ~5 ms to make. Disk caching turns a
+# cold page load of 19 looks from ~100 ms of grading into 19 file reads, which
+# is what makes switching looks feel instant after a restart.
+PLATE_CACHE = HERE.parent / "build" / "plate-cache"
+
+
+def _plate_disk_path(key):
+    """Where the encoded bytes for `key` live, or None if it must not be cached.
+
+    The base image fingerprint is part of the name, so uploading a new plate
+    invalidates the old files by construction -- no versioning, no manual purge.
+    """
+    slot, fmt, user, lutstamp, adj = (tuple(key) + (None,) * 5)[:5]
+    if not user:
+        return None               # built-in plate: regenerating it is instant
+    # Fingerprint the FILE, not its path. Uploads overwrite the same
+    # build/user-plate.png, so a path-based tag would keep serving the previous
+    # photo's graded copies -- all 19 looks showing the old picture.
+    try:
+        st = os.stat(user)
+        stamp = f"{user}|{st.st_size}|{st.st_mtime_ns}"
+    except OSError:
+        return None
+    tag = hashlib.sha1(
+        f"{stamp}|{lutstamp}|{tuple(adj or ())}".encode("utf-8")).hexdigest()[:16]
+    return PLATE_CACHE / tag / f"{slot}.{fmt}"
+
+
+_STARTED = time.time()
+
+
+def _dll_digest(path):
+    """Short content hash of the DLL, so the page can tell builds apart."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+    except OSError:
+        return ""
+
 
 def _encode(img, fmt):
     buf = io.BytesIO()
@@ -83,33 +125,81 @@ def cube_for(slot):
 _cubes = {}
 
 
-def plate(slot, fmt="jpg"):
+def plate(slot, fmt="jpg", adj=None):
     """Encoded bytes for look `slot` at full strength, graded from the current base.
 
     If sim/lut/<slot>.cube exists the look is the REAL 3D LUT applied with
     trilinear interpolation; otherwise it falls back to the hand-tuned
     approximation in grade.py. The base is the user's uploaded photo when there
     is one, otherwise the built-in still life. Slot 0 is the untouched frame.
+
+    `adj` is the five imaging fields from 微调 mode. They are part of the cache
+    key rather than a separate layer, because a cached neutral plate cannot be
+    adjusted after the fact without re-decoding it on every request. With the
+    fields at neutral the key is unchanged, so the 19-plate prefetch still hits.
     """
     import render
 
-    key = (slot, fmt, render.USER_PLATE or "", _lut_stamp[0])
+    adj = tuple(int(v) for v in (adj or (0,) * 5))[:5] if adj else (0,) * 5
+    key = (slot, fmt, render.USER_PLATE or "", _lut_stamp[0], adj)
     with _plates_lock:
         hit = _plates.get(key)
         if hit:
             return hit
+
+    disk = _plate_disk_path(key)
+    if disk is not None:
+        try:
+            data = disk.read_bytes()
+        except OSError:
+            data = None
+        if data:
+            with _plates_lock:
+                _plates[key] = data
+            return data
+
     # Grading is ~5 ms (or ~100 ms for a .cube) and encoding ~1.5 ms; do it
     # outside the lock so a slow request cannot block the scene polling.
     base = render.base_image()
     lut = cube_for(slot) if slot else None
     if lut is not None:
         img = lut.apply(base)
+        img = grade_mod.adjust(img, adj)
     else:
-        img = grade_mod.grade(base, slot, 10) if slot else base
+        # slot 0 still gets the fields: they are independent of the look, and
+        # 微调 with 原色 selected must move the picture or it looks broken.
+        img = grade_mod.grade(base, slot, 10, adj) if (slot or any(adj)) else base
     data = _encode(img, fmt)
+    if disk is not None:
+        try:
+            disk.parent.mkdir(parents=True, exist_ok=True)
+            tmp = disk.with_suffix(disk.suffix + ".part")
+            tmp.write_bytes(data)
+            tmp.replace(disk)          # atomic: no reader sees a half file
+        except OSError:
+            pass                        # a read-only tree is not an error
     with _plates_lock:
         _plates[key] = data
     return data
+
+
+def parse_adj(raw):
+    """'0,3,0,-2,0' -> (0,3,0,-2,0); anything malformed -> neutral.
+
+    Silent-neutral rather than a 400: an old page without the fields must keep
+    working, and a bad number is not worth breaking the whole preview over.
+    """
+    if not raw:
+        return (0,) * 5
+    try:
+        vals = [int(x) for x in raw.split(",")]
+    except ValueError:
+        return (0,) * 5
+    if len(vals) != 5:
+        return (0,) * 5
+    lo = (-9, -9, -9, -9, 0)
+    hi = (9, 9, 9, 9, 9)
+    return tuple(max(l, min(h, v)) for v, l, h in zip(vals, lo, hi))
 
 
 def prefetch_plates():
@@ -204,6 +294,15 @@ def scene_payload():
     sc["model"] = "A7C LOOK Picker v3 (host sim)"
     sc["look_name"] = grade_mod.describe(sc["slot"] if sc["slot"] > 0 else 0)
     sc["root"] = str(HERE.parent)          # which checkout is serving this
+    # Which DLL is actually loaded. Without it a rebuild that silently did not
+    # take looks identical to one that did, and you debug the wrong code.
+    dll = HERE / "build" / "a7c_sim.dll"
+    sc["dll"] = {
+        "mtime": dll.stat().st_mtime if dll.exists() else 0,
+        "size": dll.stat().st_size if dll.exists() else 0,
+        "sha256_8": _dll_digest(dll),
+    }
+    sc["started"] = _STARTED
     sc["lut"] = {
         "mode": "cube" if sc["slot"] > 0 and cube_for(sc["slot"]) else "approx",
         "available": sorted(p.stem for p in LUT_DIR.glob("*.cube")) if LUT_DIR.exists() else [],
@@ -272,8 +371,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 <= slot <= 18:
                 self._send(404, "no such look", "text/plain; charset=utf-8")
                 return
+            adj = parse_adj(parse_qs(urlparse(self.path).query).get("adj", [None])[0])
             ctype = "image/jpeg" if fmt == "jpg" else "image/png"
-            self._send(200, plate(slot, fmt), ctype)
+            self._send(200, plate(slot, fmt, adj), ctype)
         elif path == "/scene":
             with _lock:
                 advance()
@@ -284,6 +384,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/shutdown":
+            # Ask this instance to step aside so a newer one can bind.
+            #
+            # Killing it works, but a force-killed process is reported as a
+            # CRASH by whatever launched it (a failed background task). A few
+            # of those in a row hide the one that is a real fault. Exiting 0
+            # keeps that signal clean.
+            #
+            # Header-guarded so a stray request cannot stop the server; the
+            # bind is 127.0.0.1, so it is loopback-only by construction.
+            if self.headers.get("X-Sim-Evict") != "1":
+                self._send(403, "no", "text/plain; charset=utf-8")
+                return
+            self._send(200, '{"bye":true}', "application/json; charset=utf-8")
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
         if path == "/upload":
             n = int(self.headers.get("Content-Length") or 0)
             try:
@@ -356,6 +472,125 @@ def _already_serving(port, timeout=1.0):
         return False, ""
 
 
+def _run_text(cmd, timeout=5):
+    """Run a command and get its output as text, whatever the console encoding.
+
+    Windows console tools (netstat, taskkill) emit the OEM code page -- on a
+    Chinese system that is GBK, and decoding it as UTF-8 raises
+    UnicodeDecodeError. Bytes in, lenient decode out.
+    """
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except Exception:
+        return ""
+    raw = r.stdout or b""
+    for enc in ("utf-8", "gbk", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def _pids_on_port(port):
+    """PIDs listening on `port`, best effort, no third-party deps."""
+    pids = set()
+    if sys.platform == "win32":
+        out = _run_text(["netstat", "-ano", "-p", "TCP"])
+        if not out:
+            return pids
+        for line in out.splitlines():
+            f = line.split()
+            if len(f) >= 5 and f[3] == "LISTENING" and f[1].endswith(f":{port}"):
+                if f[4].isdigit():
+                    pids.add(int(f[4]))
+    else:
+        for cmd in (["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"],
+                    ["fuser", f"{port}/tcp"]):
+            out = _run_text(cmd)
+            for tok in out.split():
+                if tok.isdigit():
+                    pids.add(int(tok))
+            if pids:
+                break
+    pids.discard(os.getpid())
+    return pids
+
+
+def _ask_to_quit(port, timeout=5.0):
+    """POST /shutdown; True once the port stops answering."""
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(
+            f"http://{HOST}:{port}/shutdown", data=b"", method="POST",
+            headers={"X-Sim-Evict": "1"})
+        urllib.request.urlopen(req, timeout=2).read()
+    except Exception:
+        return False
+    for _ in range(int(timeout / 0.1)):
+        time.sleep(0.1)
+        if not _already_serving(port, timeout=0.2)[0]:
+            return True
+    return False
+
+
+def _kill(pid):
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"],
+                           capture_output=True, timeout=5)
+        else:
+            os.kill(pid, 15)
+        return True
+    except Exception:
+        return False
+
+
+def _evict(port, verbose=True):
+    """Take the port from a previous instance of THIS checkout.
+
+    Why kill instead of reusing it: the running process holds a7c_sim.dll mapped
+    in memory. Rebuilding writes a new file, but the loaded image does not
+    change, so "already running" means the page keeps showing the PREVIOUS
+    build -- which is exactly why a fresh rebuild can appear to have no effect.
+    Restarting the process is the only way to pick up a new DLL.
+
+    A different checkout on the same port is NOT killed: that is somebody else's
+    server, and silently terminating it would be worse than refusing to start.
+    """
+    running, root = _already_serving(port)
+    if not running:
+        return True
+    if root and Path(root) != HERE.parent:
+        print(f"port {port} is served by a DIFFERENT checkout, not touching it:", file=sys.stderr)
+        print(f"  it   = {root}", file=sys.stderr)
+        print(f"  this = {HERE.parent}", file=sys.stderr)
+        print(f"Use another port: python sim/server.py {port + 1}", file=sys.stderr)
+        return False
+
+    # Graceful first: the old instance exits 0, so nothing reports a crash.
+    if _ask_to_quit(port):
+        if verbose:
+            print(f"previous instance on port {port} stepped aside")
+        return True
+
+    pids = _pids_on_port(port)
+    if not pids:
+        print(f"port {port} is busy but its PID was not found; stop it manually",
+              file=sys.stderr)
+        return False
+    for pid in pids:
+        if verbose:
+            print(f"replacing previous instance (pid {pid}) on port {port}")
+        _kill(pid)
+    for _ in range(60):
+        time.sleep(0.1)
+        if not _already_serving(port, timeout=0.2)[0]:
+            return True
+    return False
+
+
 def _open_browser(url):
     import webbrowser
 
@@ -369,27 +604,21 @@ def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     url = f"http://{HOST}:{port}/"
 
-    # Second double-click while it is already running: do not crash with
-    # "address in use" -- just bring the page back up. But if the instance that
-    # owns the port is a DIFFERENT checkout, say so loudly: otherwise edits in
-    # this tree appear to have no effect and you debug the wrong code.
+    # A previous instance on this port is taken over rather than reused: it
+    # still has the OLD DLL mapped, so reusing it means every rebuild silently
+    # does nothing. _evict() handles both cases -- same checkout gets replaced,
+    # a different checkout is left alone and we refuse to start.
     running, root = _already_serving(port)
-    if running:
-        mine = str(HERE.parent)
-        print(f"simulator already running -> {url}")
-        if not root:
-            print("  WARNING: that instance does not report which tree it serves")
-            print("           (older copy?). If your edits seem to do nothing,")
-            print("           stop it and start this one:")
-            print("           python sim/server.py 8901")
-        elif Path(root) != Path(mine):
-            print("  WARNING: that instance serves a DIFFERENT checkout:")
-            print(f"           it   = {root}")
-            print(f"           this = {mine}")
-            print("  Requests hit THAT tree, not this one.")
-            print("  Stop it first, or use another port: python sim/server.py 8901")
-        _open_browser(url)
-        return 0
+    if running and root and Path(root) != HERE.parent:
+        print(f"simulator already running on {port}, but it serves a DIFFERENT checkout:")
+        print(f"  it   = {root}")
+        print(f"  this = {HERE.parent}")
+        print("  Requests would hit THAT tree. Use another port:")
+        print(f"    python sim/server.py {port + 1}")
+        return 2
+
+    if not _evict(port):
+        return 2
 
     try:
         srv = ThreadingHTTPServer((HOST, port), Handler)

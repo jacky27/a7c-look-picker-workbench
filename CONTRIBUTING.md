@@ -38,8 +38,13 @@ python sim/check_page.py 8900
 python tools/check_ship_parity.py --from ../A7C滤镜
 ```
 
-它用 ARM 工具链分别编译 `overlay/` 和主项目 `src/`，比对 `.text` + `.rodata` + `.data`。
-比"能编译"强得多：**在这里偷改一个颜色值，它会直接指到那个字节。**
+它用主项目 `src/build_look_ui.py` 的那套编译参数编译 `overlay/`，
+再跟主项目 `build/*.o` ——**真正打进 `.so` 的那份目标文件**——逐字节比对。
+
+比"能编译"强得多：**在这里偷改一个颜色值，它会直接指名到 `.rodata.C_ACCENT` 的第几个字节。**
+
+（`build/*.o` 不存在时退到自编模式，只证明 `overlay/` == `src/`，
+不证明与出货一致，输出会标 `PARITY WEAK`。）
 
 ## 写测试的三条规矩
 
@@ -57,8 +62,7 @@ python tools/check_ship_parity.py --from ../A7C滤镜
 服务端状态跨页面保留。测试开头先 `POST /event {"type":"reset"}`，
 否则上一轮留下的 `visible=1` 会让"长按"变成"关闭"。
 
-`sim/build.py` 的退出码**不可信**（编译失败也可能返回 0），
-判断成功看输出里有没有 `built`。
+判断编译成功看输出里有没有 `built`，别只看退出码。
 
 ## 前端约定
 

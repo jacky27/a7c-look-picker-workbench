@@ -73,6 +73,50 @@ def row_names(s):
             if n["t"] in LOOK_NAMES and n["x"] < 40]
 
 
+def field_rows(s):
+    """Centres of the five field rows in adjust mode.
+
+    Drawn by the same loop as look rows, so the geometry is identical -- only
+    the text differs ("对比度 0" instead of "Velvia"). Reading y out of the
+    scene rather than duplicating STRIP_Y0 keeps this honest when layout moves.
+    """
+    ys = sorted(round(n["y"] + n["h"] / 2) for n in labels(s.scene())
+                if n["x"] < 40 and any(f in n["t"] for f in
+                                       ("对比度", "饱和度", "高光", "阴影", "淡出")))
+    if not ys:
+        raise AssertionError("no field rows drawn")
+    return ys
+
+
+def _glyph(s, vertical):
+    """A + / - glyph, found as a PANEL and confirmed by its colour.
+
+    GEN_Label has one font size, so a text plus could never be bigger than body
+    text -- both are drawn as two bars. Geometry alone is not enough: the bar's
+    top rule is also wide and thin and sits left of 220, and it was matched as a
+    minus (tapping it landed mid-track and zeroed the field). The glyphs are
+    near-white (230,236,242); dividers are grey and the accent rules are orange,
+    so all three channels must be bright -- checking red alone also passed the
+    orange selection line.
+    """
+    for n in s.scene()["nodes"]:
+        if n["k"] != 1 or min(n["c"][:3]) < 200:
+            continue
+        if vertical and n["w"] <= 6 and n["h"] >= 14 and n["x"] > 560:
+            return (round(n["x"] + n["w"] / 2), round(n["y"] + n["h"] / 2))
+        if not vertical and n["h"] <= 6 and n["w"] >= 14 and n["x"] < 220:
+            return (round(n["x"] + n["w"] / 2), round(n["y"] + n["h"] / 2))
+    raise AssertionError(f"no {'+' if vertical else '-'} glyph panel found")
+
+
+def plus_center(s):
+    return _glyph(s, vertical=True)
+
+
+def minus_center(s):
+    return _glyph(s, vertical=False)
+
+
 def track(s):
     """(x_left, x_right, y) of the strength SLIDER's usable range.
 
@@ -300,6 +344,62 @@ def main():
         s.tap(x0 + 40, ty)
         s.tap(80, y)
         assert s.scene()["applies"] == before, "taps while closed must not reach the kernel"
+
+    @case
+    def adjust_mode_enters(s):
+        s.open_overlay(); s.wake_touch()
+        s.tap(80, rows(s)[0])               # pick a look first
+        s.tap(*find(s.scene(), "微调"))
+        sc = s.scene()
+        assert sc["menu"]["mode"] == 1, f"mode should be MODE_ADJUST, got {sc['menu']}"
+        assert sc["menu"]["field"] == 0, "should land on 对比度"
+        names = {n["t"] for n in labels(sc)}
+        for want in ("对比度", "饱和度", "高光", "阴影", "淡出"):
+            assert any(want in n for n in names), f"missing field row {want}: {names}"
+        assert "完成" in names, "no 完成 key in adjust mode"
+        save_png(sc, OUT / "06-adjust.png")
+
+    @case
+    def adjust_field_navigates(s):
+        s.open_overlay(); s.wake_touch()
+        s.tap(*find(s.scene(), "微调"))
+        s.tap(*find(s.scene(), "下一项"))
+        assert s.scene()["menu"]["field"] == 1, "下一项 should move to 饱和度"
+        s.tap(*find(s.scene(), "上一项"))
+        assert s.scene()["menu"]["field"] == 0, "上一项 should move back"
+
+    @case
+    def adjust_row_selects_field(s):
+        s.open_overlay(); s.wake_touch()
+        s.tap(*find(s.scene(), "微调"))
+        s.tap(80, field_rows(s)[3])         # 阴影 row
+        assert s.scene()["menu"]["field"] == 3, "tapping a row should select that field"
+
+    @case
+    def adjust_steps_and_packs(s):
+        s.open_overlay(); s.wake_touch()
+        s.tap(80, rows(s)[0])
+        s.tap(*find(s.scene(), "微调"))
+        for _ in range(3):
+            s.tap(*plus_center(s))
+        sc = s.scene()
+        assert sc["menu"]["adj"][0] == 3, f"three + taps -> +3, got {sc['menu']['adj']}"
+        # contrast sits in bits 0..4, stored as value + 9.
+        assert (sc["packed"] & 0x1F) == 12, f"contrast +3 -> 12, packed={sc['packed']:#x}"
+        assert sc["packed"] >> 28 == 0, "bits 28+ must stay clear or the kernel drops it"
+        for _ in range(5):
+            s.tap(*minus_center(s))
+        assert s.scene()["menu"]["adj"][0] == -2, "five - taps should walk back past zero"
+
+    @case
+    def adjust_back_returns_to_list(s):
+        s.open_overlay(); s.wake_touch()
+        s.tap(*find(s.scene(), "微调"))
+        s.tap(*find(s.scene(), "完成"))
+        sc = s.scene()
+        assert sc["menu"]["mode"] == 0, "完成 should return to MODE_LIST"
+        assert "微调" in {n["t"] for n in labels(sc)}, "list mode should show 微调 again"
+        save_png(sc, OUT / "07-back-to-list.png")
 
     failures = 0
     for fn in checks:

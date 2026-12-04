@@ -69,11 +69,68 @@ def strength_blend(strength):
     return STRENGTH_FLOOR + (1.0 - STRENGTH_FLOOR) * (s - 1) / 9.0
 
 
-def grade(img, slot, strength=10):
-    """Apply look `slot` at `strength` (1..10). Returns a new RGB image."""
+def _tone_lut(contrast, highlight, shadow, fade):
+    """One 256-entry curve for the four tonal fields, applied to all channels.
+
+    These are the same five fields the overlay packs into bits 0..23 of the
+    kernel word (see look_ui.c apply_now), so the *ranges* are the kernel's:
+    contrast/saturation/highlight/shadow are -9..+9 with 0 neutral, fade is
+    0..9 with 0 neutral. The strengths per unit are the simulator's own guess --
+    the real curve lives in zvc_fl4.ko and is not observable here.
+
+    Each field is weighted so it does most of its work where its name says:
+    shadow on the toe, highlight on the shoulder, contrast around mid grey,
+    fade across the whole range (raised black point + flattened slope).
+    """
+    out = []
+    c = 1.0 + contrast * 0.040
+    for v in range(256):
+        x = v / 255.0
+        if contrast:
+            x = (x - 0.5) * c + 0.5
+        if shadow:
+            w = max(0.0, 1.0 - 2.0 * x)          # full at black, zero at mid
+            x += shadow * 0.013 * w
+        if highlight:
+            w = max(0.0, 2.0 * x - 1.0)          # zero at mid, full at white
+            x += highlight * 0.013 * w
+        if fade:
+            f = fade / 9.0
+            # Lift the black point and pull the slope towards flat. A fade with
+            # no black lift just reads as "washed out", which is the wrong look.
+            x = x * (1.0 - 0.38 * f) + 0.24 * f
+        out.append(max(0, min(255, int(round(x * 255)))))
+    return out
+
+
+def adjust(img, adj):
+    """Apply the five imaging fields on top of a graded frame.
+
+    `adj` is [contrast, saturation, highlight, shadow, fade]. All zero returns
+    the image untouched -- not a copy passed through a no-op curve, since
+    check_slider asserts slot 0 / neutral settings change nothing.
+
+    Order matters: grade() runs first (that is the look), then these offsets,
+    because the kernel receives one packed word carrying both and applies the
+    look's curves before the per-field offsets.
+    """
+    if not adj or not any(adj):
+        return img
+    contrast, sat, hi, sh, fade = (list(adj) + [0] * 5)[:5]
+    out = img.convert("RGB")
+    if sat:
+        out = ImageEnhance.Color(out).enhance(max(0.0, 1.0 + sat * 0.055))
+    if contrast or hi or sh or fade:
+        lut = _tone_lut(contrast, hi, sh, fade)
+        out = out.point(lut * 3)         # RGB: the same curve on all three
+    return out
+
+
+def grade(img, slot, strength=10, adj=None):
+    """Apply look `slot` at `strength` (1..10), then the imaging fields."""
     prof = PROFILES.get(slot)
     if not prof:
-        return img.convert("RGB")
+        return adjust(img.convert("RGB"), adj)
     bright, contrast, sat, rg, gg, bg, lift = prof
 
     out = img.convert("RGB")
@@ -87,6 +144,12 @@ def grade(img, slot, strength=10):
     b_lut = _channel_lut(bg, lift, contrast)
     r, g, b = out.split()
     out = Image.merge("RGB", (r.point(r_lut), g.point(g_lut), b.point(b_lut)))
+
+    # The fields sit outside the strength blend on purpose: strength is how
+    # much of the *look* to mix in, the fields are separate numbers the kernel
+    # reads from their own bits. Blending them would make 微调 at strength 1
+    # look broken, which is the exact class of bug this file keeps warning about.
+    out = adjust(out, adj)
 
     k = strength_blend(strength)
     if k < 1.0:

@@ -66,9 +66,6 @@ COMMON = ["-mcpu=cortex-a5", "-mfpu=vfpv3-d16", "-mfloat-abi=hard", "-Os",
           "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"]
 SHIPPED_EXTRA = ["-std=c11", "-mthumb", "-fPIC"]
 
-# Everything that ends up in the shipped .so and is not symbol metadata.
-SHIPPED_SECTIONS = (".text", ".rodata", ".rodata.str1.4", ".rodata.str1.1", ".data")
-
 
 def find_upstream(explicit: str | None) -> Path | None:
     if explicit:
@@ -103,16 +100,6 @@ def find_arm(explicit: str | None, upstream: Path | None = None) -> str | None:
     return None
 
 
-def objcopy_for(gcc: str) -> str | None:
-    """The sibling objcopy next to the compiler we found."""
-    d = Path(gcc).parent
-    for pattern in ("*objcopy*", "*objcopy"):
-        for hit in d.glob(pattern):
-            if hit.is_file():
-                return str(hit)
-    return None
-
-
 def shipped_flags(upstream: Path) -> tuple[list[str], str]:
     """COMMON as the project actually defines it, plus where it came from."""
     py = upstream / "src" / "build_look_ui.py"
@@ -140,13 +127,48 @@ def build(gcc: str, src: Path, inc: list[Path], out: Path, flags: list[str]) -> 
     return None
 
 
-def section_bytes(objcopy: str, obj: Path, section: str, out: Path) -> bytes:
-    """Raw bytes of one section; b"" when the section does not exist."""
-    if out.exists():
-        out.unlink()
-    subprocess.run([objcopy, "-O", "binary", f"--only-section={section}",
-                    str(obj), str(out)], capture_output=True, text=True)
-    return out.read_bytes() if out.exists() else b""
+# Sections that are never compared: they carry file names, line numbers and
+# relocation bookkeeping, and the `#ifdef` lines shift those legitimately.
+SKIP_PREFIX = (".debug", ".comment", ".ARM.attributes", ".note", ".llvm",
+               ".rel", ".group", ".symtab", ".strtab", ".shstrtab")
+
+
+def readelf_for(gcc: str) -> str | None:
+    d = Path(gcc).parent
+    for hit in sorted(d.glob("*readelf*")):
+        if hit.is_file() and (hit.suffix in ("", ".exe")):
+            return str(hit)
+    return None
+
+
+def sections_of(obj: Path, readelf: str) -> dict[str, bytes]:
+    """Every allocatable PROGBITS section, as name -> raw bytes, in file order.
+
+    The fixed list this replaced (.text/.rodata/.data) silently matched nothing:
+    the shipped build uses -ffunction-sections -fdata-sections, so the colour
+    tables live in .rodata.C_ACCENT and the code in .text.draw. Two empty byte
+    strings then compared equal, and a one-byte colour edit passed. Section
+    names must come from the object, not from a guess.
+    """
+    out = subprocess.run([readelf, "-SW", str(obj)],
+                         capture_output=True, text=True).stdout
+    data = obj.read_bytes()
+    secs: dict[str, bytes] = {}
+    # [ 3] .text.draw  PROGBITS  00000000 0001a4 0000f8 00  AX  0 0 4
+    pat = re.compile(r"^\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+([0-9a-fA-F]+)\s+"
+                     r"([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+\S+\s+(\S*)")
+    for line in out.splitlines():
+        m = pat.match(line)
+        if not m:
+            continue
+        name, typ, _addr, off, size, flags = m.groups()
+        if any(name.startswith(p) for p in SKIP_PREFIX):
+            continue
+        if typ not in ("PROGBITS",) or "A" not in flags:
+            continue
+        o, n = int(off, 16), int(size, 16)
+        secs[name] = data[o:o + n]
+    return secs
 
 
 def first_diff(a: bytes, b: bytes) -> str:
@@ -161,50 +183,38 @@ def first_diff(a: bytes, b: bytes) -> str:
     return "identical"
 
 
-def compare_objects(up: Path, ov: Path, objcopy: str, tmp: Path, name: str) -> tuple[bool, str]:
-    """Whole-object comparison, then a section diff to explain a near miss."""
-    if up.read_bytes() == ov.read_bytes():
-        return True, f"{name:14s} {up.stat().st_size:6d} B object identical to the shipped one"
+def compare_sections(up_obj: Path, ov_obj: Path, readelf: str, name: str) -> tuple[bool, str]:
+    """Compare every allocatable section of two objects by name."""
+    up = sections_of(up_obj, readelf)
+    ov = sections_of(ov_obj, readelf)
+    if not up:
+        return False, (f"{name}: could not read any section from the baseline object "
+                       f"-- refusing to call that a match")
     bad = []
     total = 0
-    for sec in SHIPPED_SECTIONS:
-        safe = sec.replace(".", "_")
-        up_b = section_bytes(objcopy, up, sec, tmp / f"up_{name}{safe}")
-        ov_b = section_bytes(objcopy, ov, sec, tmp / f"ov_{name}{safe}")
-        if not up_b and not ov_b:
+    for sec in sorted(set(up) | set(ov)):
+        a, b = up.get(sec, b""), ov.get(sec, b"")
+        if not a and not b:
             continue
-        total += len(up_b)
-        if up_b != ov_b:
-            bad.append((sec, up_b, ov_b))
-    if not bad:
-        return True, (f"{name:14s} {total:6d} B code identical "
-                      f"(objects differ only in metadata)")
-    lines = [f"{name}: {len(bad)} section(s) differ"]
-    for sec, a, b in bad:
-        lines.append(f"  {sec}: " + first_diff(a, b).replace("\n", "\n  "))
-    return False, "\n".join(lines)
-
-
-def compare_sections(up_obj: Path, ov_obj: Path, objcopy: str, tmp: Path,
-                     name: str) -> tuple[bool, str]:
-    bad = []
-    total = 0
-    for sec in SHIPPED_SECTIONS:
-        safe = sec.replace(".", "_")
-        up_b = section_bytes(objcopy, up_obj, sec, tmp / f"up{name}{safe}")
-        ov_b = section_bytes(objcopy, ov_obj, sec, tmp / f"ov{name}{safe}")
-        if not up_b and not ov_b:
-            continue
-        total += len(up_b)
-        if up_b != ov_b:
-            bad.append((sec, up_b, ov_b))
+        total += len(a)
+        if a != b:
+            bad.append((sec, a, b))
     if bad:
-        lines = []
-        for sec, a, b in bad:
-            lines.append(f"{name} {sec}: differs")
-            lines.append("  " + first_diff(a, b).replace("\n", "\n  "))
+        lines = [f"{name}: {len(bad)} section(s) differ"]
+        for sec, a, b in bad[:6]:
+            lines.append(f"  {sec}: " + first_diff(a, b).replace("\n", "\n  "))
+        if len(bad) > 6:
+            lines.append(f"  ... and {len(bad) - 6} more")
         return False, "\n".join(lines)
-    return True, f"{name:14s} {total:6d} B sections identical (self-built)"
+    return True, f"{name:14s} {total:6d} B across {len(up)} sections identical"
+
+
+def compare_objects(up: Path, ov: Path, readelf: str, name: str,
+                    shipped: bool) -> tuple[bool, str]:
+    """Whole-object comparison first, then a section diff to explain a near miss."""
+    if shipped and up.read_bytes() == ov.read_bytes():
+        return True, f"{name:14s} {up.stat().st_size:6d} B object identical to the shipped one"
+    return compare_sections(up, ov, readelf, name)
 
 
 def main() -> int:
@@ -229,9 +239,9 @@ def main() -> int:
               "  On Windows the main project vendors one under deps/arm-toolchain/.",
               file=sys.stderr)
         return 2
-    objcopy = objcopy_for(gcc)
-    if not objcopy:
-        print(f"no objcopy next to {gcc}", file=sys.stderr)
+    readelf = readelf_for(gcc)
+    if not readelf:
+        print(f"no readelf next to {gcc}", file=sys.stderr)
         return 2
 
     flags, flag_src = shipped_flags(src)
@@ -267,7 +277,7 @@ def main() -> int:
                 continue
 
             if strong:
-                ok, msg = compare_objects(shipped[name], ov_obj, objcopy, tmp, name)
+                ok, msg = compare_objects(shipped[name], ov_obj, readelf, name, True)
             else:
                 up_obj = tmp / f"up_{name}.o"
                 err = build(gcc, src / "src" / name, [src / "src"], up_obj,
@@ -276,7 +286,7 @@ def main() -> int:
                     print(f"[FAIL ] {name}: upstream does not compile\n{err}")
                     failures += 1
                     continue
-                ok, msg = compare_sections(up_obj, ov_obj, objcopy, tmp, name)
+                ok, msg = compare_objects(up_obj, ov_obj, readelf, name, False)
 
             print(("[OK   ] " if ok else "[FAIL ] ") + msg)
             if not ok:

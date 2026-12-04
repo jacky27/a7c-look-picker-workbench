@@ -146,13 +146,26 @@ def main():
             pg.mouse.move(screen["x"] + x * sx, screen["y"] + y * sy)
             pg.mouse.down(); time.sleep(0.06); pg.mouse.up(); time.sleep(wait)
 
+        # Signature of the graded layer only (not the UI canvas), sampled so it
+        # is cheap enough to call between steps.
+        def look_sig():
+            return pg.evaluate("""() => {
+                const c = document.getElementById('cvLook');
+                const d = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+                let h = 0;
+                for (let i = 0; i < d.length; i += 97) h = (h * 31 + d[i]) | 0;
+                return h;
+            }""")
+
         tap2(76, 458)                       # 微调
         before = pg.evaluate("fetch('/scene').then(r=>r.json()).then(s=>s.menu.mode)")
+        sig_before = look_sig()
         pg.mouse.move(screen["x"] + 300 * sx, screen["y"] + 458 * sy)
         pg.mouse.down()
         for x in (340, 400, 460):
             pg.mouse.move(screen["x"] + x * sx, screen["y"] + 458 * sy); time.sleep(0.15)
-        pg.mouse.up(); time.sleep(0.5)
+        pg.mouse.up(); time.sleep(0.9)      # refetch + grade + encode
+        sig_after = look_sig()
         tap2(76, 458)                       # 完成
         after = pg.evaluate("fetch('/scene').then(r=>r.json())")
         banner = pg.locator("#paintErr").is_visible()
@@ -167,8 +180,14 @@ def main():
             fails.append("页面报了 paint 错误：" + pg.locator("#paintErr").inner_text()[:120])
         if adjusted == 0:
             fails.append("微调值没保留（adj[0]=0，像是被重置）")
+        # The fields reached the packed word from the start; what they did NOT do
+        # was change a single pixel. This is the assertion that catches a return
+        # to "the numbers move, the picture does not".
+        if sig_before == sig_after:
+            fails.append("拖微调没有改变画面（cvLook 哈希相同）")
         print(f"adjust round-trip: mode {before}->{after['menu']['mode']}, "
               f"adj[0]={adjusted}, visible={after['menu']['visible']}, banner={banner}")
+        print(f"graded pixels changed by 微调: {sig_before} -> {sig_after}")
 
         # drag the strength slider to the left
         tap(520, 458)

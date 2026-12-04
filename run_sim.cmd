@@ -33,18 +33,25 @@ if errorlevel 1 (
   )
 )
 
-if not exist "sim\build\a7c_sim.dll" (
-  echo [build] simulator DLL missing, building it first ...
-  python sim\build.py
-  if not exist "sim\build\a7c_sim.dll" (
-    echo.
-    echo ERROR: build failed - see the messages above.
-    echo        Most likely no C compiler. Try: python -m pip install ziglang
-    pause
-    exit /b 1
-  )
+rem Always call build.py: it exits fast when up to date, and skipping it when
+rem the DLL merely exists meant edits to the overlay source never got compiled
+rem -- the server would serve stale code and every change looked like a no-op.
+echo [build] checking simulator DLL ...
+python sim\build.py
+if errorlevel 1 (
   echo.
+  echo ERROR: build failed - see the messages above.
+  echo        No compiler? Try: python -m pip install ziglang
+  echo        Link failed while a server is running? Close it first.
+  pause
+  exit /b 1
 )
+if not exist "sim\build\a7c_sim.dll" (
+  echo ERROR: build reported success but produced no DLL.
+  pause
+  exit /b 1
+)
+echo.
 
 python sim\server.py 8900 --open
 if errorlevel 1 (

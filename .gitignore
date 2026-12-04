@@ -32,3 +32,6 @@ Thumbs.db
 *.arw
 !assets/**/*.jpg
 !assets/**/*.png
+
+# WorkBuddy 工作区数据（本地状态，不入库）
+.workbuddy/
