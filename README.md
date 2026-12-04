@@ -40,7 +40,6 @@
 | **看真的** | 布局不是前端重画的：C 代码把每个控件的位置/颜色/文字吐成 JSON，前端照着画 |
 | **换自己的图** | 加载任意 JPG/PNG，18 档全部按你的照片重新出图 |
 | **用真 LUT** | `.cube` 按槽号丢进 `lut/`，那一档就用真正的 3D LUT（三线性插值） |
-| **模拟插 USB** | 点选生效但画面冻结 —— 复现真机 service mode 的行为 |
 | **跑回归** | 7 套自检，版式/时序/成像/字节一致性都能断言 |
 
 ### 界面分三块
@@ -67,8 +66,7 @@
 <td width="50%"><img src="assets/screenshots/12-lastpage.png" alt="末页只有 3 档，未用的行收成 0×0"><br><sub>末页只有 3 档，未用的行直接收起</sub></td>
 </tr>
 <tr>
-<td><img src="assets/screenshots/13-usb.png" alt="插着 USB 时画面冻结并显示 SERVICE MODE"><br><sub>勾上「USB 连着相机」：点选照常下发，画面冻结</sub></td>
-<td><img src="assets/screenshots/04-strength.png" alt="同一张图在强度 1/5/10 下的差别"><br><sub>强度 1 / 5 / 10：25% → 58% → 100% 混合</sub></td>
+<td colspan="2"><img src="assets/screenshots/04-strength.png" alt="同一张图在强度 1/5/10 下的差别"><br><sub>强度 1 / 5 / 10：25% → 58% → 100% 混合</sub></td>
 </tr>
 </table>
 
@@ -105,7 +103,7 @@ Windows 双击 `run_sim.cmd` 也行，它会自己检查依赖。
 |---|---|
 | **颜色是近似** | 18 套色阶按名字手调，方向对、数值不精确。要准就自己给 `.cube` |
 | **不能装进相机** | 这里没有 `.ko`、没有 payload、没有注入器。拿它刷机不会有任何效果 |
-| **插着 USB 看不到变化** | service mode 挂起了取景。点选生效、画面不刷新，**拔线**才看得到 |
+| **插着 USB 看不到变化** | 真机进 service mode 会挂起取景：点选生效、画面不刷新，**拔线**才看得到。这不是插件坏了 |
 
 ## 自检
 

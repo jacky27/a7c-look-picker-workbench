@@ -96,21 +96,11 @@
         border-radius:8px;padding:8px 10px;margin-top:8px;display:none}
   .warnbox.show{display:block}
   .frozen{filter:saturate(.15) brightness(.55) contrast(1.4)}
-  .usb{display:flex;align-items:center;gap:7px;margin-top:10px;font-size:12.5px;
-       color:#aab6c2;cursor:pointer;user-select:none}
-  .usb input{accent-color:var(--accent);width:14px;height:14px;cursor:pointer}
-  .usbhint{display:none;font-size:12px;color:#8f9aa6;background:#141a21;border:1px solid #263040;
-       border-radius:7px;padding:7px 9px;margin-top:7px;line-height:1.6}
-  /* Fault-reproduction block: visually secondary to the operation buttons, so
-     it never reads as "step 0" of the normal flow. */
   .paint-err{display:none;margin-top:10px;font-size:12.5px;line-height:1.7;
        color:#ffd7c4;background:#2a1410;border:1px solid #7a3320;border-radius:8px;
        padding:9px 11px}
   .paint-err.show{display:block}
   .paint-err .dim{color:#c08a72;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
-  .repro{margin-top:14px;padding-top:11px;border-top:1px solid var(--line)}
-  .repro-h{font-size:11px;letter-spacing:.06em;color:#6d7b89;margin-bottom:2px}
-  .usbhint.show{display:block}
   .upl{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   .upl label{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;
        background:#1c232c;border:1px dashed #33404d;border-radius:8px;padding:8px 10px;
@@ -127,10 +117,6 @@
        width:0;transition:width .18s}
   .mixpct{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:38px;
        text-align:right}
-  .screen.usb-on::after{content:"USB · SERVICE MODE";position:absolute;left:50%;top:14px;
-       transform:translateX(-50%);font-size:11px;letter-spacing:.18em;color:#e8d8b0;
-       background:rgba(20,16,8,.72);padding:3px 10px;border-radius:4px;z-index:4;
-       pointer-events:none}
 </style>
 </head>
 <body>
@@ -181,7 +167,7 @@
         <li data-k="shutter">半按快门，激活触摸面板</li>
         <li data-k="ignite">轻触屏幕一次，触发 dlopen 点火</li>
         <li data-k="menu">长按 MENU 2 秒呼出浮层</li>
-        <li data-k="use">双击行选 look，拖滑块调强度</li>
+        <li data-k="use">点一行选 look，拖滑块调强度</li>
       </ol>
       <div class="warnbox" id="freezeWarn">
         <b>整机冻死（A7C-006 复现）</b><br>
@@ -189,18 +175,6 @@
         这次先等进度条走完。
       </div>
 
-      <!-- Kept, but below the normal flow and labelled as a fault reproduction:
-           it freezes the finder on purpose, and someone who ticks it mid-run
-           will otherwise conclude the simulator is broken. -->
-      <div class="repro">
-        <div class="repro-h">故障复现（一般用不到）</div>
-        <label class="usb"><input type="checkbox" id="chkUsb">
-          <span>模拟「USB 连着相机」</span></label>
-        <div class="usbhint" id="usbHint">
-          真机插着 USB 时会进 service mode，取景被挂起：<b>点选照样下发，画面不刷新</b>。
-          拔线才看得到变色。这就是装机后"以为插件没生效"的常见原因。
-        </div>
-      </div>
     </div>
 
     <div class="card">
@@ -228,7 +202,7 @@
       </div>
       <div class="nohint" id="noLook">
         还没选 look（槽位 0）。滑块调的是「当前 look 的强度」，没有 look 时它只能下发 0，<b>画面不会有任何变化</b>。
-        先双击左边列表里的一行，再来拖滑块。
+        先点左边列表里的一行，再来拖滑块。
       </div>
     </div>
 
@@ -261,7 +235,6 @@ const ctxLive = cvLive.getContext('2d'), ctxLook = cvLook.getContext('2d'),
 let scene = null, down = false;
 let phase = 'boot';                 // boot | ready | shutter | live | frozen
 let lookSlot = 0, lookStrength = 10;
-let usbMode = false;
 
 /* ---------- boot sequence (mirrors the real 30 s – 1 min wait) ---------- */
 const BOOT_MS = 37000;              // zvc-boot.sh gets its turn ~37 s in
@@ -359,7 +332,6 @@ function drift(){
 }
 
 function drawLive(){
-  if (usbMode) return;                 /* frozen frame, no drift, no refresh */
   ctxLive.setTransform(2,0,0,2,0,0);
   ctxLive.fillStyle = '#000';
   ctxLive.fillRect(0, 0, 640, 480);
@@ -370,7 +342,6 @@ function drawLive(){
 }
 
 function drawLook(){
-  if (usbMode) return;                 /* service mode: the finder is frozen */
   ctxLook.setTransform(2,0,0,2,0,0);
   ctxLook.clearRect(0, 0, 640, 480);
   if (!imgLook || lookSlot === 0) return;
@@ -590,20 +561,6 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (e.key === 'm' || e.key === 'M') menuUp(); });
 
-$('chkUsb').onchange = e => {
-  usbMode = e.target.checked;
-  screenEl.classList.toggle('usb-on', usbMode);
-  $('usbHint').classList.toggle('show', usbMode);
-  if (usbMode) {
-    // freeze the last finder frame, exactly like the body does when USB opens
-    const snap = document.createElement('canvas');
-    snap.width = cvLive.width; snap.height = cvLive.height;
-    snap.getContext('2d').drawImage(cvLive, 0, 0);
-    ctxLive.setTransform(1,0,0,1,0,0);
-    ctxLive.clearRect(0, 0, cvLive.width, cvLive.height);
-    ctxLive.drawImage(snap, 0, 0);
-  }
-};
 
 $('btnShutter').onclick = () => { if (phase === 'ready') setPhase('shutter'); };
 $('btnTouch').onclick = () => { if (phase === 'shutter') setPhase('live'); };

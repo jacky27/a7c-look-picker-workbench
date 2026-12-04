@@ -16,7 +16,12 @@
 #include <string.h>
 
 #include "sim_hal.h"
-#include "../overlay/look_menu.h"
+/* Resolved through -I, not a relative path: when build.py compiles the main
+ * project's src/ directly, this file must pick up THAT look_menu.h. A literal
+ * "../overlay/look_menu.h" would silently mix a header from a different copy
+ * into the same DLL -- the struct offsets would disagree and the scene would
+ * come out garbage with no compile error. */
+#include "look_menu.h"
 
 extern int a7c_look_attach_v1(void *system, unsigned tid);
 extern const struct look_menu *a7c_sim_menu(void);
