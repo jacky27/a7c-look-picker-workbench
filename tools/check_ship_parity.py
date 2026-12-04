@@ -1,34 +1,30 @@
 #!/usr/bin/env python3
-"""Prove that overlay/ still compiles to the same code that ships.
+"""Is the built .so still the one these sources produce?
 
     python tools/check_ship_parity.py
     python tools/check_ship_parity.py --from ../A7C滤镜
-    python tools/check_ship_parity.py --so-only
 
-This is the check behind the claim in README: "the simulator runs the code that
-ships". Two modes, and the strong one runs by default:
+This used to compare a vendored copy (overlay/) against the main project. That
+copy is gone: the simulator now compiles src/ directly, so "the simulator runs
+the shipping code" is true by construction and there is nothing left to police
+there.
 
-  shipped object (strongest)
-      The main project already built the real .so, so build/look_ui.o IS the
-      shipped bytes -- same source, same compiler, same flags. We compile
-      overlay/ with the exact COMMON flags from src/build_look_ui.py and compare
-      the *whole object file*. Identical means the overlay is that shipping
-      translation unit, not a look-alike.
+What is still worth policing is staleness in the other direction. The main
+project keeps build/look_ui.o and build/a7c-look-ui2.so around; if somebody
+edits src/look_ui.c and does not re-run build_look_ui.py, the .so on disk is a
+lie -- it installs an old overlay while the tree claims a new one, and nothing
+else notices. So: compile the CURRENT src/ with the shipped flags and compare
+against build/*.o byte for byte.
 
-  self-built (fallback)
-      No build/ directory (fresh clone, or never built). We then compile the
-      main project's src/ and overlay/ ourselves with the shipped flags and
-      compare section bytes. This still proves overlay/ == src/, but nothing
-      about the .so, because no shipped object was there to compare against.
-      Reported as WEAK parity.
+  identical    build/ matches src/ -- the .so you would install is current
+  differs      build/ is stale (or was built from another source tree)
 
-Why the old version was too weak: it used -O2 -marm, which this project never
-builds with. It reported "6410 B shipped bytes identical" for a build that could
-not be shipped. The real object is -Os -mthumb -mcpu=cortex-a5 and comes out
-6673 B of .text. Right verdict, wrong evidence -- so the number in the README
-was wrong even while the conclusion held.
+Flags are parsed out of src/build_look_ui.py rather than duplicated, because a
+stale copy of the flags would measure a build nobody ships -- which is the exact
+bug this script was written after (it once reported "6410 B identical" for an
+-O2 -marm build that never runs on this project).
 
-Exit codes: 0 parity, 1 parity broken, 2 cannot run (no toolchain / no upstream).
+Exit codes: 0 current, 1 stale, 2 cannot run (no toolchain / no main project).
 """
 from __future__ import annotations
 
@@ -41,7 +37,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-OVERLAY = ROOT / "overlay"
 CANDIDATES = ("../A7C滤镜", "../a7c-look-picker", "../α7C滤镜")
 ARM_NAMES = ("arm-none-linux-gnueabihf-gcc", "arm-linux-gnueabihf-gcc",
              "arm-none-linux-gnueabihf-gcc.exe", "arm-linux-gnueabihf-gcc.exe")
@@ -178,8 +173,8 @@ def first_diff(a: bytes, b: bytes) -> str:
         if x != y:
             lo = max(0, i - 8)
             return (f"first difference at byte {i} (0x{i:x}):\n"
-                    f"    upstream {a[lo:i + 8].hex(' ')}\n"
-                    f"    overlay  {b[lo:i + 8].hex(' ')}")
+                    f"    built    {a[lo:i + 8].hex(' ')}\n"
+                    f"    current  {b[lo:i + 8].hex(' ')}")
     return "identical"
 
 
@@ -221,15 +216,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--from", dest="src", help="path to the main project checkout")
     ap.add_argument("--arm", help="path to arm-none-linux-gnueabihf-gcc")
-    ap.add_argument("--so-only", action="store_true",
-                    help="refuse to fall back to the weaker self-built comparison")
     args = ap.parse_args()
 
     src = find_upstream(args.src)
     if not src:
-        print("no main project checkout found. Pass --from <path>.\n"
-              "Parity cannot be checked without the pristine upstream file.",
-              file=sys.stderr)
+        print("no main project checkout found. Pass --from <path>.", file=sys.stderr)
         return 2
 
     gcc = find_arm(args.arm, src)
@@ -248,61 +239,46 @@ def main() -> int:
     compat = src / "build" / "camera_headers.h"
     inc_extra = ["-include", str(compat)] if compat.exists() else []
     shipped = {n: src / "build" / n.replace(".c", ".o") for n in FILES}
-    strong = all(p.exists() for p in shipped.values())
+    have_built = all(p.exists() for p in shipped.values())
 
-    print(f"upstream  {src / 'src' / 'look_ui.c'}")
-    print(f"overlay   {OVERLAY / 'look_ui.c'}")
+    print(f"source    {src / 'src' / 'look_ui.c'}")
     print(f"compiler  {gcc}")
     print(f"flags     {flag_src}")
-    if strong:
-        print(f"baseline  {src / 'build'}/*.o  (what the .so was linked from)\n")
+    if have_built:
+        print(f"built     {src / 'build'}/*.o  (what the .so was linked from)\n")
     else:
-        print(f"baseline  none -- {src / 'build'} has no .o; "
-              f"run src/build_look_ui.py for strong parity\n")
+        print(f"built     none -- {src / 'build'} has no .o\n")
 
-    if not strong and args.so_only:
-        print("--so-only given but the shipped objects are missing.", file=sys.stderr)
+    if not have_built:
+        # Without the built objects there is nothing to be stale against, and
+        # comparing src/ to src/ would be a tautology dressed up as a check.
+        print("Nothing to compare: the main project has not been built yet.", file=sys.stderr)
+        print(f"Run: python {src / 'src' / 'build_look_ui.py'}", file=sys.stderr)
         return 2
 
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for name in FILES:
-            ov_obj = tmp / f"ov_{name}.o"
-            err = build(gcc, OVERLAY / name, [OVERLAY], ov_obj,
+            cur_obj = tmp / f"cur_{name}.o"
+            err = build(gcc, src / "src" / name, [src / "src"], cur_obj,
                         [*flags, *SHIPPED_EXTRA, *inc_extra])
             if err:
-                print(f"[FAIL ] {name}: overlay does not compile with the shipped flags\n{err}")
+                print(f"[FAIL ] {name}: current source does not compile\n{err}")
                 failures += 1
                 continue
-
-            if strong:
-                ok, msg = compare_objects(shipped[name], ov_obj, readelf, name, True)
-            else:
-                up_obj = tmp / f"up_{name}.o"
-                err = build(gcc, src / "src" / name, [src / "src"], up_obj,
-                            [*flags, *SHIPPED_EXTRA, *inc_extra])
-                if err:
-                    print(f"[FAIL ] {name}: upstream does not compile\n{err}")
-                    failures += 1
-                    continue
-                ok, msg = compare_objects(up_obj, ov_obj, readelf, name, False)
-
-            print(("[OK   ] " if ok else "[FAIL ] ") + msg)
+            ok, msg = compare_objects(shipped[name], cur_obj, readelf, name, True)
+            print(("[OK   ] " if ok else "[STALE] ") + msg)
             if not ok:
                 failures += 1
 
     print()
     if failures:
-        print("PARITY BROKEN: the simulator is no longer running the shipping code.")
-        print("        Either overlay/ is stale (run tools/sync_overlay.py),")
-        print("        or a change was made there that is not upstream.")
+        print("STALE: build/ is not what the current src/ produces.")
+        print("        The .so you would install does not match this source tree.")
+        print(f"        Rebuild it: python {src / 'src' / 'build_look_ui.py'}")
         return 1
-    if strong:
-        print("PARITY OK: overlay/ compiles to the very object the .so is linked from.")
-    else:
-        print("PARITY WEAK: overlay/ == src/, but no shipped object was available to")
-        print("             compare against. Build the .so for the full claim.")
+    print("CURRENT: build/ matches the current src/ -- the .so is safe to install.")
     return 0
 
 

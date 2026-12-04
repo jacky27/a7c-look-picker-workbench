@@ -34,8 +34,9 @@ if errorlevel 1 (
 )
 
 rem Always call build.py: it exits fast when up to date, and skipping it when
-rem the DLL merely exists meant edits to the overlay source never got compiled
-rem -- the server would serve stale code and every change looked like a no-op.
+rem the DLL merely exists meant edits to the overlay source in the main project
+rem never got compiled -- the server would serve stale code and every change
+rem looked like a no-op.
 echo [build] checking simulator DLL ...
 python sim\build.py
 if errorlevel 1 (

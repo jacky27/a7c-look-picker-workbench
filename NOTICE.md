@@ -9,31 +9,39 @@
 - ❌ **任何商业使用**
 
 完整条款见 [LICENSE](LICENSE)。这条许可**不是** OSI 开源，
-属于 "source-available" —— 因为浮层源码派生自同样采用此许可的项目，必须保持兼容。
+属于 "source-available"。沿用它的理由：本仓库是围绕该浮层写的仿真层，
+编译时直接读取主项目的浮层源码，属于为其服务的衍生工作 ——
+用同一许可可以避免两边授权混用。
 
 ## 代码来源
 
-### `overlay/` —— 来自主项目
+### 浮层源码 —— 不随本仓库分发
 
-`overlay/look_ui.c`、`look_menu.c`、`look_menu.h` 是
+浮层（`look_ui.c` / `look_menu.c` / `look_menu.h`）来自
 [@harrisonzhenghanyu-web](https://github.com/harrisonzhenghanyu-web) 的
-[a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)
-`src/` 下三个文件的副本，由 `tools/sync_overlay.py` 同步。
-来源 commit 与文件摘要记在 `overlay/PROVENANCE.txt`。
+[a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)。
+
+**本仓库不再包含这些文件的副本。** `sim/build.py` 在构建时直接读取主项目的
+`src/`（`--from` 或 `A7C_UPSTREAM` 指定）。因此：
+
+- 本仓库不重新分发上游源码，只分发读取它的工具
+- 上游源码的授权、归属与改动记录以主项目为准
 
 主项目的注入机制派生自
 [@PCIEARIA](https://github.com/PCIEARIA) 的
 [A6400-Extra-Menu](https://github.com/PCIEARIA/A6400-Extra-Menu)
 （PolyForm Noncommercial 1.0.0，Required Notice: Copyright 2026 A6400 Extra-Menu contributors）。
 
-**本仓库对浮层的改动**：五处 `#ifdef A7C_SIM` 替换块
+**`#ifdef A7C_SIM` 那套改动属于主项目**：五处替换块
 （`dlsym` / `svc #0` / 时钟 / `aapcs` 约定 / `sim_hal.h`）+ 末尾一处只读导出。
-**不带 `-DA7C_SIM` 编译时全部消失**，字节与主项目一致（`check_ship_parity.py` 守着）。
+它们在主项目的 `src/` 里，不带 `-DA7C_SIM` 编译时全部消失。
 
 ### `sim/` `tools/` —— 本仓库原创
 
 仿真器层（假 SDK、HTTP 服务、前端、色阶、`.cube` 解析、自检脚本）是本仓库写的。
 它替换的 21 个 `_ZN…` 符号名来自对公开固件 ABI 的引用，属互操作所必需。
+
+`tools/check_ui_layout.py` 不是原创：它调用主项目的同名检查器，见文件头说明。
 
 ## 未包含的内容
 

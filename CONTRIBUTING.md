@@ -6,12 +6,19 @@
 
 ## 最重要的一条
 
-**`overlay/` 是只读副本。**
+**浮层源码不在本仓库。**
 
-它不是"仿真器的一部分"，而是被仿真器消费的对象。要改浮层，去主项目改，
-再 `python tools/sync_overlay.py` 同步回来。
+仿真器直接读主项目的 `src/`，这里没有副本可以改错。改浮层就去主项目改：
 
-不要为了"让仿真器看起来更好"去改 `overlay/` —— 仿真器迁就源码，不是反过来。
+```bash
+cd ../A7C滤镜 && vim src/look_ui.c
+cd "../α7C LOOK Picker 主机仿真器" && python sim/build.py --force
+```
+
+代价是本仓库不自包含 —— 没有主项目在旁边就编不出东西，`build.py` 会直接报错
+并告诉你 `--from` 怎么用。
+
+**别为了"让仿真器看起来更好"去改主项目的浮层。** 仿真器迁就源码，不是反过来。
 
 ## 提交前必须全绿
 
@@ -21,7 +28,7 @@ python sim/check_grade.py
 python sim/check_slider.py
 python sim/check_lut.py
 python tools/check_ui_layout.py
-python tools/check_ship_parity.py   # 出货字节必须与主项目一致
+python tools/check_ship_parity.py   # build/ 是否还是当前源码的产物
 ```
 
 浏览器冒烟（可选，需 playwright）：
@@ -32,19 +39,26 @@ python sim/check_page.py 8900
 
 **任何一条红了都不要提交。**
 
-## 一条命令守住"跑真代码"
+## 一条命令守住"装进相机的不是旧代码"
 
 ```bash
 python tools/check_ship_parity.py --from ../A7C滤镜
 ```
 
-它用主项目 `src/build_look_ui.py` 的那套编译参数编译 `overlay/`，
+它用主项目 `src/build_look_ui.py` 的那套编译参数编译**当前 `src/`**，
 再跟主项目 `build/*.o` ——**真正打进 `.so` 的那份目标文件**——逐字节比对。
 
-比"能编译"强得多：**在这里偷改一个颜色值，它会直接指名到 `.rodata.C_ACCENT` 的第几个字节。**
+防的是一个很隐蔽的状态：改了 `src/` 却没重跑 `build_look_ui.py`。
+此时 `.so` 是旧的、源码树是新的，装进相机就是旧浮层，没有别的东西会发现。
 
-（`build/*.o` 不存在时退到自编模式，只证明 `overlay/` == `src/`，
-不证明与出货一致，输出会标 `PARITY WEAK`。）
+比对精确到段名和字节偏移：
+
+```
+[STALE] look_ui.c: 1 section(s) differ
+  .rodata.C_ACCENT: first difference at byte 2 (0x2):
+      built    ea 6a 1c ff
+      current  ea 6a 1d ff
+```
 
 ## 写测试的三条规矩
 

@@ -7,6 +7,15 @@ sim/build/
 *.pdb
 *.exp
 
+# 可选的本地 zig（build.py 会在找不到 ziglang 包时看这里）
+.zig/
+
+# 本机路径与个人配置：绝不入库
+*.local
+local.cmd
+.env
+.env.*
+
 # Python
 __pycache__/
 *.pyc

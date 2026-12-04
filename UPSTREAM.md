@@ -4,62 +4,39 @@
 [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) 的桌面工具。
 主项目负责装进相机，这里负责在电脑上先看到它。
 
-## 两种接线方式
+## 一份源码，不是两份
 
-### 直连主项目（推荐，日常开发用这个）
-
-主项目的 `src/look_ui.c` 自己就带着全部 `#ifdef A7C_SIM` 块，所以它**能直接编成仿真 DLL**，
-一个字节都不用复制：
+**本仓库不存浮层源码。** 主项目的 `src/look_ui.c` 自己带着全部 `#ifdef A7C_SIM` 块，
+所以它可以直接编成仿真 DLL：
 
 ```bash
 python sim/build.py --from ../A7C滤镜     # 或设 A7C_UPSTREAM
+python sim/build.py                        # 自动找同级目录
 ```
 
-零副本 = 零漂移。改完主项目源码，直接 `build.py --force` 就能看到，中间没有"同步"这一步。
+改完主项目源码，`build.py --force` 立刻反映出来，中间没有"同步"这一步。
 
-版本对不上、`overlay/` 落后、`PROVENANCE.txt` 记的是脏树 —— 这些问题在直连模式下都不存在，
-因为不存在第二份文件。
+### 为什么删掉了副本
 
-### 副本兜底（没有主项目时）
+以前 `overlay/` 存着三个文件的副本，配一套 `sync_overlay.py` + `PROVENANCE.txt` +
+字节比对。这套机制存在的**唯一目的是发现副本过期** —— 而它在一天之内过期了三次：
+主项目改 `look_menu.c`、改 `look_ui.c`、删 mock 依赖，每次副本都落后，
+每次都要人记得同步。
 
-```
-主项目                             本仓库
-src/look_ui.c          ──copy──▶  overlay/look_ui.c      绘制
-src/look_menu.c        ──copy──▶  overlay/look_menu.c    状态机
-src/look_menu.h        ──copy──▶  overlay/look_menu.h    几何常量
-```
+比对确实抓到了每一次（`check_ship_parity` 精确到 `.rodata.C_ACCENT` 的第 2 个字节），
+但"能发现副本坏了"不如"不存在副本"。删掉之后是零漂移，代价是**本仓库不再自包含**：
+没有主项目在旁边（也没设 `A7C_UPSTREAM`）时，编译和检查都会明确报错。
 
-用于裸 clone、CI、或者只想看某一版的界面而不想 clone 主项目。
-`build.py` 找不到主项目时自动用它，并打印 `overlay copy`。
+同一条思路也应用到布局检查：`tools/check_ui_layout.py` 不再是自己的一份拷贝，
+而是直接调用主项目里那个。原来那份要在每次同步时把 `src/` 改写成 `overlay/`，
+上游一挪行号，改写规则就静默失效，然后拿旧文件报了个假通过。
 
 **不复制**：注入器、`vendor/zvc_fl4.ko`、`boot/`、`dist/*.so`。
 仿真器用不到，混进来会让人误以为这里能刷机。
 
-## 副本会过期，所以有工具
-
-```bash
-python tools/sync_overlay.py --check                          # 有漂移 exit 1
-python tools/sync_overlay.py --from ../A7C滤镜                  # 同步
-python tools/sync_overlay.py --from-url https://raw.githubusercontent.com/harrisonzhenghanyu-web/a7c-look-picker/v2.0/src
-```
-
-| 机制 | 为什么 |
-|---|---|
-| 默认拒绝脏工作树 | 否则副本对应不到任何 commit，别人无法复现。确实要拷加 `--allow-dirty` |
-| 写 `overlay/PROVENANCE.txt` | 记来源 commit + 每个文件摘要 |
-| `--from-url` | 不必 clone 主项目也能看某版长什么样 |
-
-**只在直连用不上、必须用副本时才需要这一节。** 此时 `--check` 报
-"uncommitted changes upstream" 是正常的 —— 它说的是主项目工作树脏
-（`PROVENANCE.txt` 里也写着），不是副本坏了。真要比对内容，看
-`check_ship_parity.py`：它比的是编译产物，不是文件摘要，脏工作树也照样能给出结论。
-
-**别在这里改 `overlay/`。** 打了补丁，副本和真机就分叉，
-而分叉没有任何东西会提醒你 —— 除非跑 `check_ship_parity.py`。
-
 ## 仿真器怎么用那些代码
 
-**原样编译**：`zig cc -DA7C_SIM`，一行逻辑都不重写。直连模式下编的就是主项目 `src/` 本身。
+**原样编译**：`zig cc -DA7C_SIM`，一行逻辑都不重写，编的就是主项目 `src/` 本身。
 
 **只换掉相机提供的东西**（`sim/sim_sony.c`）：
 
@@ -72,14 +49,23 @@ python tools/sync_overlay.py --from-url https://raw.githubusercontent.com/harris
 
 **改动只有五处 `#ifdef A7C_SIM`**（`dlsym` / `svc #0` / 时钟 / `aapcs` 约定 /
 `sim_hal.h`）+ 末尾一处只读导出。**不带这个宏编译时全部消失**，
-编出来的字节与主项目完全一致 —— 这条由 `tools/check_ship_parity.py` 守着。
+编出来的字节与主项目完全一致。
 
 **场景 → 画面**：C 侧把所有控件的几何序列化成 JSON，前端用 canvas 画。
 所以页面布局不是前端硬编码的，版式一改画面立刻跟着变。
 
-## 改版式的循环
+## 两条命令守住"出货没撒谎"
 
-直连模式少一步 —— 没有"同步"：
+```bash
+python tools/check_ship_parity.py   # build/*.o 是不是当前 src/ 编出来的
+python tools/check_ui_layout.py     # 版式常量自洽（直接跑主项目的检查器）
+```
+
+第一条防的是一个很隐蔽的状态：改了 `src/` 却没重跑 `build_look_ui.py`。
+这时 `build/a7c-look-ui2.so` 是旧的，装进相机就是旧浮层，而源码树看起来是新的 ——
+除了这条检查，没有别的东西会发现。
+
+## 改版式的循环
 
 ```bash
 cd ../A7C滤镜 && vim src/look_menu.h        # 1. 在主项目改
@@ -89,14 +75,7 @@ python sim/server.py 8900 --open             # 3. 看
 python sim/scenarios.py                      # 4. 回归
 ```
 
-用副本时要多一步，而且**只在发布自包含版本前需要**：
-
-```bash
-python tools/sync_overlay.py --from ../A7C滤镜 --allow-dirty   # 副本跟着主项目走
-```
-
-> 注意顺序：`sync_overlay.py` 会把主项目文件覆盖到 `overlay/`。
-> 如果你刚在 `overlay/` 里手动改过什么，这一步会抹掉它 —— 那本来也不该改。
+没有第 5 步"同步"，因为不存在第二份文件。
 
 ## 一个真实教训
 
@@ -110,7 +89,7 @@ python tools/sync_overlay.py --from ../A7C滤镜 --allow-dirty   # 副本跟着�
 
 ## 想移植到别的机型
 
-三条要点：① 找到该机型的浮层源码放进 `overlay/`
+三条要点：① 把该机型的浮层源码放在主项目位置（或 `--from` 指过去）
 ② 换掉那 21 个 `_ZN…` 符号名（不同固件 ABI 不同，写在 `resolve()` 里）
 ③ 版式常量来自该机型的 `look_menu.h`，仿真器不用改。
 

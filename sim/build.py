@@ -1,21 +1,22 @@
-"""Build sim/build/a7c_sim.dll from the real overlay sources.
+"""Build sim/build/a7c_sim.dll from the main project's overlay sources.
 
 Needs a C compiler that targets x86-64 Windows. zig is used because it is a
 single portable binary (`pip install ziglang`, or point A7C_ZIG at zig.exe).
 No ARM toolchain is involved -- this is a host build, not a shippable artifact.
 
-Where the overlay source comes from
------------------------------------
-The main project already carries the `#ifdef A7C_SIM` blocks, so its `src/` can
-be compiled straight into this DLL -- no copy needed, no drift possible. That is
-the preferred mode when the main project is on disk:
+Where the source comes from
+---------------------------
+The overlay source is NOT vendored here. The main project carries the
+`#ifdef A7C_SIM` blocks itself, so its `src/` compiles straight into this DLL:
 
     python sim/build.py --from ../A7C滤镜        (or set A7C_UPSTREAM)
-    python sim/build.py                          (falls back to overlay/)
+    python sim/build.py                          (auto-detects a sibling checkout)
 
-`overlay/` stays as the self-contained fallback for a checkout without the main
-project (CI, a fresh clone). Which one got used is always printed, because
-"my edit did nothing" almost always means the build read the other copy.
+This repo used to keep a copy under overlay/. It was deleted on purpose: the
+copy had silently fallen a version behind three times, and "parity" checks
+existed only to detect that. Reading the real source has no such failure mode.
+The cost is that this repo is no longer self-contained -- it needs the main
+project next to it (or --from/A7C_UPSTREAM) to build or check anything.
 """
 import os
 import shutil
@@ -30,12 +31,9 @@ OUT = ROOT / "sim" / "build" / "a7c_sim.dll"
 # A7C_UPSTREAM says where to look.
 UPSTREAM_CANDIDATES = ("../A7C滤镜", "../a7c-look-picker", "../α7C滤镜")
 
-SOURCES_OVERLAY = [ROOT / "overlay" / "look_ui.c", ROOT / "overlay" / "look_menu.c",
-                   ROOT / "sim" / "sim_sony.c"]
-
 
 def find_upstream(explicit):
-    """Directory holding src/look_ui.c, or None to use the overlay copy."""
+    """Directory holding src/look_ui.c, or None."""
     if explicit:
         p = Path(explicit).expanduser()
         if not p.is_absolute():
@@ -52,7 +50,11 @@ def find_upstream(explicit):
 
 
 def pick_sources():
-    """(source list, include dirs, description) for whichever mode applies."""
+    """(source list, include dirs, description), or None when there is no source.
+
+    Returning None instead of a fallback is deliberate: a silent fallback is how
+    you end up editing one copy and building another.
+    """
     arg = None
     for i, a in enumerate(sys.argv):
         if a == "--from" and i + 1 < len(sys.argv):
@@ -60,25 +62,42 @@ def pick_sources():
         elif a.startswith("--from="):
             arg = a.split("=", 1)[1]
     up = find_upstream(arg)
-    if up:
-        return ([up / "src" / "look_ui.c", up / "src" / "look_menu.c",
-                 ROOT / "sim" / "sim_sony.c"],
-                [up / "src", ROOT / "sim"],
-                f"main project  {up}")
-    return (SOURCES_OVERLAY, [ROOT / "overlay", ROOT / "sim"],
-            f"overlay copy  {ROOT / 'overlay'}  (no main project found)")
+    if not up:
+        return None
+    return ([up / "src" / "look_ui.c", up / "src" / "look_menu.c",
+             ROOT / "sim" / "sim_sony.c"],
+            [up / "src", ROOT / "sim"],
+            f"main project  {up}")
 
-ZIG_HINTS = [
-    os.environ.get("A7C_ZIG", ""),
-    # (a machine-local path was hardcoded here)
-    str(Path(sys.prefix) / "Lib" / "site-packages" / "ziglang" / "zig.exe"),
-]
+def zig_candidates():
+    """Where zig might be, in the order worth trying.
+
+    No absolute path with somebody's home directory in it: this file is
+    committed, so a hardcoded `C:\\Users\\<name>\\...` publishes the user name
+    and breaks for everyone else anyway. Everything here is derived from the
+    environment, the running interpreter, or the repo.
+    """
+    out = []
+    env = os.environ.get("A7C_ZIG", "")
+    if env:
+        out.append(Path(env))
+    # pip install ziglang puts the binary inside the interpreter's packages.
+    for base in (Path(sys.prefix), Path(sys.executable).parent.parent):
+        out.append(base / "Lib" / "site-packages" / "ziglang" / "zig.exe")
+        out.append(base / "lib" / "python" / f"3.{sys.version_info.minor}"
+                   / "site-packages" / "ziglang" / "zig.exe")
+    # A copy dropped next to the repo, for a machine with no pip package.
+    out.append(ROOT / ".zig" / ("zig.exe" if os.name == "nt" else "zig"))
+    return out
 
 
 def find_zig():
-    for hint in ZIG_HINTS:
-        if hint and Path(hint).exists():
-            return str(hint)
+    for hint in zig_candidates():
+        try:
+            if hint.is_file():
+                return str(hint)
+        except OSError:
+            continue
     for name in ("zig", "zig.exe"):
         found = shutil.which(name)
         if found:
@@ -88,7 +107,20 @@ def find_zig():
 
 def main():
     force = "--force" in sys.argv
-    sources, includes, origin = pick_sources()
+    picked = pick_sources()
+    if not picked:
+        print("No main project found -- this simulator no longer vendors the",
+              file=sys.stderr)
+        print("overlay source, so it has to read it from a checkout.", file=sys.stderr)
+        print("", file=sys.stderr)
+        print("  Point it at one:", file=sys.stderr)
+        print("    python sim/build.py --from ../A7C滤镜", file=sys.stderr)
+        print("    set A7C_UPSTREAM=E:\\path\\to\\A7C滤镜", file=sys.stderr)
+        print("", file=sys.stderr)
+        print("  The folder must contain src/look_ui.c, src/look_menu.c,", file=sys.stderr)
+        print("  src/look_menu.h.", file=sys.stderr)
+        return 2
+    sources, includes, origin = picked
     if OUT.exists() and not force and OUT.stat().st_mtime > max(p.stat().st_mtime for p in sources):
         print(f"up to date: {OUT.relative_to(ROOT)}")
         print(f"  from {origin}")
@@ -143,22 +175,40 @@ def main():
 
 
 def _dll_in_use():
-    """Is a simulator server up on the default port, holding the old DLL?
+    """Is *this* checkout's server up, holding the old DLL?
 
     Renaming the file is not a usable probe on Windows: a mapped DLL can still
     be renamed (delete-on-close), so the rename succeeds while the link still
     fails. Asking the port is what actually correlates with the failure.
+
+    But the main project ships the same simulator, so it answers /scene on 8899
+    with an identically shaped payload -- and it maps ITS DLL, not ours. Naming
+    it as the culprit sends you to kill the wrong process. So the port has to be
+    confirmed by the `root` field the server reports: same shape, different tree
+    means somebody else's server, not our lock.
     """
+    import json
     import urllib.request
 
-    for port in (8900, 8899, 8901):
+    mine = Path(ROOT)
+    for port in (8900, 8901, 8902, 8899):
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/scene",
                                         timeout=0.6) as r:
-                if b'"menu"' in r.read(4096):
-                    return port
+                body = r.read(65536)
         except Exception:
             continue
+        if b'"menu"' not in body:
+            continue
+        try:
+            root = json.loads(body).get("root") or ""
+        except Exception:
+            root = ""
+        # No root field (older build) means ownership is unknown -- assume it is
+        # ours, since a false "probably this" beats a silent stale-DLL link.
+        if root and Path(root) != mine:
+            continue
+        return port
     return 0
 
 

@@ -1,16 +1,12 @@
-# α7C LOOK Picker 的开发工作台
+# α7C LOOK Picker 主机仿真器
 
-> **产品在这里 → [@harrisonzhenghanyu-web/a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)**
->
-> 这个仓库是为了那个项目而存在的。里面跑的是 [@harrisonzhenghanyu-web](https://github.com/harrisonzhenghanyu-web)
-> 写的浮层代码，功劳是他的；这里只负责给它换一个能在电脑上跑的环境。
+在电脑上点 α7C 机内浮层的工具。不用插相机、不用装机、不用拔电池，
+浏览器里点开就能试：换 look、翻页、拖强度、微调、看版式、跑回归。
 
-## 这是什么
-
-一个**在电脑上点 α7C 机内浮层**的工具。
-
-不用插相机、不用装机、不用拔电池，浏览器里点开就能试：
-换 look、翻页、拖强度、看版式、跑回归。
+> 浮层代码来自 [@harrisonzhenghanyu-web](https://github.com/harrisonzhenghanyu-web) 的
+> [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)，
+> 功劳是他的。这个仓库只负责给它换一个能在电脑上跑的环境 ——
+> **不包含** `.ko`、payload、注入器，装不进相机。
 
 <p align="center">
   <img src="assets/screenshots/16-full.png" width="100%" alt="模拟器整页界面：左边是相机屏幕，右边是操作台">
@@ -19,31 +15,72 @@
   右边是操作台；此刻正在用第 11 档 NostalgicNeg，橙条是当前选中</sub>
 </p>
 
-## 一条链路看明白
+## 为什么它算"模拟"而不是"重画"
+
+**同一份浮层源码，两条编译路径。** 一条进相机，一条留在电脑上。
 
 <p align="center">
   <img src="assets/pipeline.png" width="900" alt="链路图：同一份源码，一条进相机，一条留在电脑上">
 </p>
 
-**同一份浮层源码，两条编译路径。** 上面那条进相机，下面那条留在电脑上。
-
 关键在下面那条：`sim/sim_sony.c` 把 21 个索尼 SDK 符号和 `write(0x7E5D,…)`
 内核通道换成替身，于是 `look_ui.c` 编出来照常跑 —— **浮层不知道自己不在相机上。**
 
 所以你在页面上点到的版式、命中判定、交互时序，都是真机的。
+布局也不是前端照着截图摆的：C 代码把每个控件的位置/颜色/文字吐成 JSON，前端照着画。
 
 ## 能干什么
 
 | 能力 | 说明 |
 |---|---|
 | **点真的** | 单击选 look、翻页、拖强度、按 `原色` / `离开` / `微调` —— 走的是 C 侧真逻辑 |
-| **看真的** | 布局不是前端重画的：C 代码把每个控件的位置/颜色/文字吐成 JSON，前端照着画 |
+| **看真的** | 布局由 C 代码序列化成 JSON，前端只负责画，版式改一行这里立刻跟着变 |
 | **换自己的图** | 加载任意 JPG/PNG，18 档全部按你的照片重新出图 |
 | **用真 LUT** | `.cube` 按槽号丢进 `lut/`，那一档就用真正的 3D LUT（三线性插值） |
-| **微调看得见** | 对比度 / 饱和度 / 高光 / 阴影 / 淡出五条真的改画面，不只是下发数字（幅度是近似，见 RISKS） |
-| **跑回归** | 7 套自检，版式/时序/成像/字节一致性都能断言 |
+| **微调看得见** | 对比度 / 饱和度 / 高光 / 阴影 / 淡出五条真的改画面，不只下发数字 |
+| **跑回归** | 7 套自检，版式 / 时序 / 成像 / 字节一致性都能断言 |
 
-### 界面分三块
+## 跑起来
+
+```bash
+python -m pip install pillow      # 必需
+python -m pip install ziglang     # 编 DLL 用，只需一次
+python sim/build.py               # 出 sim/build/a7c_sim.dll
+python sim/server.py 8900 --open  # 打开 http://127.0.0.1:8900
+```
+
+Windows 双击 `run_sim.cmd` 也行，它会检查依赖并自动重建。
+
+> **那个控制台窗口就是服务器本身，关掉它页面就打不开了。**
+
+### 编的是主项目的源码
+
+`sim/build.py` **只读主项目的 `src/`**，本仓库没有第二份源码：
+
+```bash
+python sim/build.py --from ../A7C滤镜     # 或设 A7C_UPSTREAM
+python sim/build.py                        # 自动找同级目录
+```
+
+找不到就报错，不会退回复制版 —— 静默的回退正是"改了一份、编了另一份"的成因。
+每次都会打印实际用了哪份（`source: main project …`）。
+
+### 操作顺序不能跳
+
+1. **等开机走完** —— 这期间按 MENU 会冻屏，是 A7C-006 的真实故障
+2. **半按快门** —— 触摸面板才醒
+3. **轻触屏幕一次** —— 触发 `dlopen`，浮层才挂得上
+4. **长按 MENU 2 秒** —— 浮层打开
+
+后两条是固件行为，不是插件的毛病。页面右侧的提示条会告诉你现在该点哪儿：
+
+<p align="center">
+  <img src="assets/screenshots/15-gate.png" width="100%" alt="开机后未点火：提示条要求先半按快门">
+  <br>
+  <sub>还没点火时的样子：清单停在第 1–2 步，<code>长按 MENU</code> 按了也没用</sub>
+</p>
+
+## 界面分三块
 
 <p align="center">
   <img src="assets/screenshots/14-no-look.png" width="820" alt="界面分三块：左边相机屏幕、右上操作、右下状态">
@@ -51,12 +88,12 @@
 
 | 区域 | 是什么 |
 |---|---|
-| **左边** | 相机屏幕。浮层、取景、底栏强度条都在这里，看得见也点得动。底栏左侧 `3/4` 是页码，旁边 `微调` 切到五项单独调节（对比度 / 饱和度 / 高光 / 阴影 / 褪色） |
-| **右上「操作」** | 四个键：`半按快门` → `轻触屏幕` → `长按 MENU`，以及 `重启`。下面是操作顺序清单，做完一项就打个勾 |
-| **右下** | 取景图片（换成自己的照片）、当前 look 的状态（槽位/强度/下发次数/打包字） |
+| **左边** | 相机屏幕。浮层、取景、底栏强度条都在这里，看得见也点得动 |
+| **右上「操作」** | 四个键：`半按快门` → `轻触屏幕` → `长按 MENU`，以及 `重启`。下面是操作顺序清单 |
+| **右下** | 取景图片（可换成自己的照片）、当前 look 状态（槽位 / 强度 / 下发次数 / 打包字） |
 
-上面这张是**刚打开、还没选 look** 的样子。底部那条橙色提示不是报错，是在解释：
-槽位是 0 的时候，滑块下发的是"槽位 0 + 强度"，本来就没有可调的东西。
+底栏左侧 `3/4` 是页码，旁边 `微调` 切到五项单独调节。
+槽位是 0 时拖滑块没反应是正常的 —— 下发的是"槽位 0 + 强度"，本来就没有可调的东西。
 **先点左边列表里的一行，再拖滑块。**
 
 ### 几种状态
@@ -71,41 +108,19 @@
 </tr>
 </table>
 
-## 跑起来
+## 微调：五条真的改画面
 
-```bash
-python -m pip install pillow
-python -m pip install ziglang     # 编 DLL 需要 C 编译器，zig 最省事
-python sim/build.py
-python sim/server.py 8900 --open
-```
+`微调` 模式下拖的五条 —— 对比度 / 饱和度 / 高光 / 阴影 / 淡出 —— 不只进 packed 字，
+也真的作用在预览上：页面按 `adj=c,s,h,sh,f` 重新取图，服务端用 `grade.adjust()` 套曲线。
 
-Windows 双击 `run_sim.cmd` 也行，它会自己检查依赖。
+两条边界要分清：
 
-**编的是主项目的源码。** `sim/build.py` 找到 `../A7C滤镜` 就直接编它的 `src/`，
-只有找不到时才退回 `overlay/` 副本：
+| | 可信度 |
+|---|---|
+| 每项**取值范围**（前四项 -9..+9，淡出 0..9） | 来自反汇编 `zvc_adjust_valid`，可信 |
+| 每格**改多少画面** | 按名字语义手调，**不是量出来的** |
 
-```bash
-python sim/build.py --from ../A7C滤镜     # 或设 A7C_UPSTREAM
-```
-
-每次都会打印实际用了哪份。改浮层时这一行能省掉半小时。
-
-### 操作顺序不能跳
-
-1. **等开机走完** —— 这期间按 MENU 会冻屏，是 A7C-006 的真实故障
-2. **半按快门** —— 触摸面板才醒
-3. **轻触屏幕一次** —— 触发 `dlopen`，浮层才挂得上
-4. **长按 MENU 2 秒** —— 浮层打开
-
-后两条是固件行为，不是插件的毛病。页面右侧有提示条告诉你现在该点哪儿，
-清单里做完一项就打勾：
-
-<p align="center">
-  <img src="assets/screenshots/15-gate.png" width="100%" alt="开机后未点火：提示条要求先半按快门">
-  <br>
-  <sub>还没点火时的样子：清单停在第 1–2 步，<code>长按 MENU</code> 按了也没用</sub>
-</p>
+所以它能告诉你"高光拉到底确实压住了高光"，不会告诉你"机身压的和这里一样多"。
 
 ## 三个必须知道的坑
 
@@ -113,39 +128,80 @@ python sim/build.py --from ../A7C滤镜     # 或设 A7C_UPSTREAM
 |---|---|
 | **颜色是近似** | 18 套色阶按名字手调，方向对、数值不精确。要准就自己给 `.cube` |
 | **不能装进相机** | 这里没有 `.ko`、没有 payload、没有注入器。拿它刷机不会有任何效果 |
-| **插着 USB 看不到变化** | 真机进 service mode 会挂起取景：点选生效、画面不刷新，**拔线**才看得到。这不是插件坏了 |
+| **界面观感不等于真机** | 字体用系统字替代，中文宽度会差几像素；亮度、反光、可视角度都不在范围内 |
+
+> 真机上还有一条：插着 USB 进 service mode 时取景被挂起，点选生效但画面不刷新，
+> **拔线**才看得到。这是固件行为，模拟器里已不再模拟（原来的开关会引起误解，已移除）。
 
 ## 自检
 
 ```bash
-python sim/scenarios.py            # 16 条：版式、命中、时序
+python sim/scenarios.py            # 22 条：版式、命中、时序
 python sim/check_grade.py          # 18 档成像
 python sim/check_slider.py         # 端到端：强度真的改画面
 python sim/check_lut.py            # .cube 正确性
-python sim/check_page.py           # 浏览器冒烟
-python tools/check_ui_layout.py    # 布局常量
+python sim/check_page.py           # 浏览器冒烟（需先起服务端）
+python tools/check_ui_layout.py    # 布局常量自洽
 python tools/check_ship_parity.py  # 出货字节一致性
 ```
 
-最后一条值得单独说：它用主项目 `src/build_look_ui.py` 的编译参数编 `overlay/`，
-再跟主项目 `build/*.o` 逐字节比对 —— 那是真正被打进 `.so` 的目标文件：
+`check_page.py` 要先起服务端，并**确认那个端口是这份代码在服务**：
+
+```bash
+python sim/server.py 8902 &
+python sim/check_page.py 8902
+```
+
+同一端口上跑两份 checkout 时，第二个会静默连到第一个 —— 宁可换端口，别复用。
+
+### 最后一条值得单独说
+
+它防的是一个很隐蔽的状态：改了主项目 `src/` 却没重跑 `build_look_ui.py`。
+这时 `build/*.o` 是旧的、源码树是新的，装进相机就是旧浮层，没有别的东西会发现。
+
+做法是用主项目 `src/build_look_ui.py` 的编译参数编**当前 `src/`**，
+再跟 `build/*.o` —— 真正被打进 `.so` 的目标文件 —— 逐字节比对：
 
 ```
-[OK   ] look_ui.c       15884 B object identical to the shipped one
-[OK   ] look_menu.c      5172 B object identical to the shipped one
+[OK   ] look_ui.c       16172 B object identical to the shipped one
+[OK   ] look_menu.c      5192 B object identical to the shipped one
+CURRENT: build/ matches the current src/ -- the .so is safe to install.
 ```
 
-**这是"跑真代码"这句话的凭证。** 在这里偷改一个颜色值，它会直接指名
-`.rodata.C_ACCENT` 的第几个字节。
+（字节数随源码变化，关键是 `identical` 那几个字。）
 
-（早期版本用 `-O2 -marm` 自造构建，比对的是从不存在的产物；结论对，证据不对。）
+不一致时它会指名到段和偏移：
+
+```
+[STALE] look_ui.c: 1 section(s) differ
+  .rodata.C_ACCENT: first difference at byte 2 (0x2):
+      built    ea 6a 1c ff
+      current  ea 6a 1d ff
+```
+
+## 目录
+
+```
+sim/        仿真层：假 SDK、HTTP 服务、前端、成像、自检 → sim/README.md
+  sim_sony.c   21 个索尼符号的真实现，把绘制调用记成 JSON
+  server.py    本地 HTTP 服务，唯一监听 127.0.0.1
+  sim.html     画布与操作台，零外部资源
+  grade.py     18 档色阶 + 五项微调曲线（近似）
+  render.py    静物底图与取景效果
+tools/      出货一致性检查、布局检查（委托主项目）
+lut/        .cube 放这里，按槽号生效
+assets/     截图与链路图（程序生成）
+```
+
+浮层源码**不在这里** —— 它从主项目 `src/` 直接读，本仓库没有副本可改错。
 
 ## 会写代码的话
 
-`overlay/` 是**只读副本**。改浮层去主项目，然后：
+浮层源码在主项目。改完重建就行，没有"同步副本"这一步：
 
 ```bash
-python tools/sync_overlay.py --from ../A7C滤镜
+cd ../A7C滤镜 && vim src/look_ui.c
+cd "../α7C LOOK Picker 主机仿真器" && python sim/build.py --force
 ```
 
 规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，衔接细节见 [UPSTREAM.md](UPSTREAM.md)。
@@ -153,7 +209,7 @@ python tools/sync_overlay.py --from ../A7C滤镜
 ## 安全与风险
 
 - **不碰相机**：没有 USB、没有 PMCA、没有固件读写，可 grep 核查 → [SECURITY.md](SECURITY.md)
-- **不联网**：只监听 `127.0.0.1`，页面零外部资源
+- **不联网**：只监听 `127.0.0.1`，页面零外部资源，无 CDN 无统计
 - **看不到什么**：真机观感、内核是否接受、拖动跟手、颜色一致性 → [RISKS.md](RISKS.md)
 
 ## 致谢
@@ -168,7 +224,6 @@ python tools/sync_overlay.py --from ../A7C滤镜
 [A6400-Extra-Menu](https://github.com/PCIEARIA/A6400-Extra-Menu)。
 
 这些东西没有一件是官方文档教的，每一条背后都是有人拿自己的相机当试验品。
-
 详见 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。
 
 ## 许可
@@ -176,4 +231,4 @@ python tools/sync_overlay.py --from ../A7C滤镜
 PolyForm Noncommercial 1.0.0，与上游浮层代码保持一致，禁止商业使用。
 详见 [LICENSE](LICENSE) / [NOTICE.md](NOTICE.md)。
 
-Sony、α7C、BIONZ 是索尼商标。本项目与索尼公司无任何关联。
+Sony、α7C、BIONZ 是索尼公司商标。本项目与索尼公司无任何关联。
