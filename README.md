@@ -22,9 +22,10 @@
 > 本仓库只换了个运行环境。
 
 <p align="center">
-  <img src="assets/screenshots/16-full.png" width="100%" alt="模拟器整页：左边相机屏幕，右边操作台">
+  <img src="assets/screenshots/04-picked.png" width="100%" alt="模拟器整页：左边相机屏幕，右边操作台">
   <br>
-  <sub>左边是相机屏幕（连外框、扫描线、眩光都画了），右边是操作台；此刻第 11 档 NostalgicNeg，橙条是当前选中</sub>
+  <sub>这就是模拟器本身 —— 左边是相机屏幕（连外框、扫描线、眩光都画了），右边是操作台。
+  此刻正在用第 13 档 Velvia，橙条是当前选中，右侧状态栏读的是 C 侧真值</sub>
 </p>
 
 ---
@@ -107,9 +108,9 @@ python sim/build.py                        # 自动找同级目录
 后两条是固件行为，不是浮层的毛病。页面右侧有提示条告诉你现在该点哪儿。
 
 <p align="center">
-  <img src="assets/screenshots/15-gate.png" width="100%" alt="未点火：提示条要求先半按快门">
+  <img src="assets/screenshots/01-ready.png" width="100%" alt="未点火：右侧提示条要求先半按快门">
   <br>
-  <sub>还没点火时的样子：清单停在第 1–2 步，<code>长按 MENU</code> 按了也没用</sub>
+  <sub>还没点火时的样子：浮层还没挂上，清单停在第 2 步，<code>长按 MENU</code> 按了也没用</sub>
 </p>
 
 ---
@@ -119,7 +120,7 @@ python sim/build.py                        # 自动找同级目录
 界面分三块：左边相机屏幕（看得见也点得动）、右上「操作」四键与顺序清单、右下取景图与状态。
 
 <p align="center">
-  <img src="assets/screenshots/14-no-look.png" width="820" alt="界面分三块">
+  <img src="assets/screenshots/03-no-look.png" width="820" alt="界面分三块">
 </p>
 
 底栏左侧 `3/4` 是页码，旁边 `微调` 切到五项单独调节。
@@ -128,11 +129,21 @@ python sim/build.py                        # 自动找同级目录
 
 <table>
 <tr>
-<td width="50%"><img src="assets/screenshots/11-picked.png" alt="选中一档"><br><sub>选中一档：橙条标记当前，底栏显示强度</sub></td>
-<td width="50%"><img src="assets/screenshots/12-lastpage.png" alt="末页只有 3 档"><br><sub>末页只有 3 档，未用的行直接收起</sub></td>
+<td width="50%"><img src="assets/screenshots/04-picked.png" alt="选中一档"><br><sub>选中一档：橙条标记当前，底栏显示强度</sub></td>
+<td width="50%"><img src="assets/screenshots/05-lastpage.png" alt="末页只有 3 档"><br><sub>末页只有 3 档，未用的行直接收起</sub></td>
 </tr>
 <tr>
-<td colspan="2"><img src="assets/screenshots/04-strength.png" alt="强度 1/5/10 的差别"><br><sub>强度 1 / 5 / 10：25% → 58% → 100% 混合</sub></td>
+<td colspan="2"><img src="assets/screenshots/06-adjust.png" alt="微调模式五项"><br><sub>点「微调」：五条成像字段，滑条变成连续轨道，右侧标题显示「Velvia 编辑中」</sub></td>
+</tr>
+</table>
+
+强度 1 / 5 / 10 的对比（同一档 Velvia，同一次开机）：
+
+<table>
+<tr>
+<td width="33%"><img src="assets/screenshots/07-strength-1.png" alt="强度 1"><br><sub>1 / 10 · 25%</sub></td>
+<td width="33%"><img src="assets/screenshots/08-strength-5.png" alt="强度 5"><br><sub>5 / 10 · 58%</sub></td>
+<td width="33%"><img src="assets/screenshots/09-strength-10.png" alt="强度 10"><br><sub>10 / 10 · 100%</sub></td>
 </tr>
 </table>
 
