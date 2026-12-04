@@ -1,38 +1,106 @@
-# α7C LOOK Picker · 主机仿真器
+# α7C LOOK Picker 的开发工作台
 
-> 不插相机，在电脑上点这款索尼 α7C 的机内 LOOK 选择器浮层。
-> 绘制代码、命中判定、状态机都是**相机上跑的那份源码原样编译**，只有索尼 SDK 被替换成替身。
+> **产品在这里 → [harrisonzhenghanyu-web/a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)**
+>
+> 本仓库是它的开发工作台，不能装进相机，也没有独立用途。
 
-**这是 [`a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) 的配套开发工具，不是独立产品。**
+## 先说清楚这是给谁用的
 
-主项目负责把浮层装进相机；本仓库负责在电脑上先看到它、先点它、先把它测一遍。
-两边共用三份源码，方向单向：主项目 → 本仓库，靠 `tools/sync_overlay.py` 同步。
+这个仓库为 **[`a7c-look-picker`](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)** 而存在。
 
-| 我想… | 去 |
-|---|---|
-| 把浮层装到相机上 | [主项目](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) |
-| 在电脑上预览/评审/回归 | **本仓库**（继续往下读） |
-| 搞清楚两边怎么衔接、怎么同步 | [UPSTREAM.md](UPSTREAM.md) |
+那个项目做的事情是：给索尼 ILCE-7C（固件 2.00）加一层原生浮层——
+长按 MENU 唤出，点一行即时换 look，18 档，不碰机身固件文件。
+**那是产品。终端用户要的东西在那里，不在我这里。**
+
+这里只有一件事：**让你在电脑上把它点一遍，而不用碰相机。**
+
+### 为什么值得单独做一个仓库
+
+改一行版式的循环，原本长这样：
+
+```
+改代码 → ARM 交叉编译 → 传文件到相机 → 装钩子 → 拔电池 → 开机
+      → 半按快门 → 轻触点火 → 长按 MENU → 拍一张 → 传回电脑 → 看
+```
+
+**一轮十几分钟，其中十四分钟在等。** 想试第 7 行往下一像素会不会撞到分页键？
+先花一刻钟。改三次就是三刻钟，而且每次都要担心是不是这一次把相机搞死了。
+
+现在是：
+
+```
+改代码 → python tools/sync_overlay.py → python sim/build.py --force → 刷新页面
+```
+
+**一轮十秒。** 而且这个十秒里跑的是**相机上那份源码**——不是重写的网页版，
+不是照着截图临摹的 mock，是 `look_ui.c` 和 `look_menu.c` 原样编出来的东西。
+
+### 它凭什么能跑「真代码」
+
+浮层要调索尼的 C++ SDK 和内核模块，电脑上两样都没有。所以这个仓库提供一个替身
+（`sim/sim_sony.c`）：21 个 SDK 符号做成真实现，`write(0x7E5D,…)` 做成录音机。
+
+于是同一份 `look_ui.c`：
+
+- 带 `-DA7C_SIM` 编译 → 变成电脑上的 DLL，**浮层不知道自己不在相机上**
+- 不带这个宏 → 交叉编译成相机上的 `.so`，**代码段与主项目一致**（下面有验证）
+
+对源码的改动只有五处 `#ifdef A7C_SIM` 替换块（`dlsym` 解析、`svc #0` 内核通道、
+时钟、`aapcs` 调用约定、`sim_hal.h` 注入）加文件末尾一处只读导出块。
+
+**这句话不是修辞，是可验的**：不带这个宏用 ARM 工具链编译，
+`overlay/` 与主项目 `src/` 产出的 **`.text` + `.rodata` + `.data` 逐字节相同**
+（look_ui.c 共 6410 B，look_menu.c 共 1004 B，同一哈希）。
+`python tools/check_ship_parity.py` 做这个比对 —— 在这里偷改一个颜色值，
+它会直接指到那个字节：
+
+```
+[FAIL ] look_ui.c .rodata: differs
+        first difference at byte 19 (0x13):
+            upstream ... a0 af 50 ea 6a 1c ...
+            overlay  ... a0 af 51 ea 6a 1c ...
+```
+
+这也是 [CONTRIBUTING](CONTRIBUTING.md) 里要求出货构建必须通过的原因。
 
 <p align="center">
   <img src="assets/screenshots/02-look-picked.png" width="640" alt="浮层：左栏 LOOK 列表、右上离开键、底栏强弱滑块">
 </p>
 
-这是一个**桌面端开发/评审工具**，不是模拟器游戏，也不是固件逆向工程。
-它存在的理由：每次改一行版式都要「打包 → 推相机 → 拔电池 → 拍一张 → 看效果」，
-一轮十几分钟。有了它，改完直接点，一轮十秒。
+### 一个真实的例子
+
+上游刚加的「记住上次用的 look」：关掉 look 之后，之前那行会留一条**暗橙色**标记
+（亮橙是当前选中，暗橙是"上次用的"）。这个细节如果只在真机上看，
+要靠「装机 → 拔电池 → 开机 → 长按 MENU」才能确认一眼。
+
+在这个仓库里，改完同步过来、刷新页面，一眼就看到了：
+
+<p align="center">
+  <img src="assets/screenshots/06-last-remembered.png" width="520" alt="look 关闭后，Velvia 那行留下暗橙色标记表示上次使用">
+</p>
+
+这就是它存在的意义：**让「改一行、看一眼」的成本从一刻钟变成十秒。**
 
 ---
+
+## 三行导航
+
+| 你想要的 | 去哪儿 |
+|---|---|
+| **把浮层装到我的 α7C 上** | **[主项目 a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)** ← 产品在那里 |
+| 在电脑上预览、评审、跑回归 | 往下读 |
+| 搞清楚两边怎么衔接、怎么确保副本不过期 | [UPSTREAM.md](UPSTREAM.md) |
 
 ## 它是什么、不是什么
 
 | | |
 |---|---|
-| ✅ 是 | 真实 `look_ui.c` / `look_menu.c` 的 host 编译，跑在你电脑上 |
+| ✅ 是 | 主项目浮层源码的 host 编译，跑在你电脑上 |
 | ✅ 是 | 可交互的版式与手感评审台，带自动化回归 |
 | ✅ 是 | 任意 `.cube` 3D LUT 的实时预览台 |
+| ❌ 不是 | 独立产品：离开主项目，它没有存在意义 |
 | ❌ 不是 | 相机固件模拟器（不跑固件、不碰 `im.elf`） |
-| ❌ 不是 | 相机连接工具（**从不连接任何相机**，见下文「安全」） |
+| ❌ 不是 | 相机连接工具（**从不连接任何相机**，见 [SECURITY.md](SECURITY.md)） |
 | ❌ 不是 | 成像层的还原（LUT 是近似或外部文件，不等于机身直出） |
 
 ---
@@ -120,7 +188,7 @@ lut/10.cube   ->  ClassicNeg
 
 ---
 
-## 和主项目的关系
+## 三个文件的副本关系
 
 ```
 主项目 a7c-look-picker  ──复制 3 个文件──▶  本仓库
@@ -129,12 +197,17 @@ lut/10.cube   ->  ClassicNeg
   src/look_menu.h        tools/sync_overlay.py  overlay/look_menu.h
 ```
 
-- **`overlay/` 是只读副本。** 要改浮层，去主项目改，再同步回来
-- 同步会写 `overlay/PROVENANCE.txt`（来源 commit + 每个文件的摘要），可溯源
-- `python tools/sync_overlay.py --check` 检测漂移，退出码可用于 CI
-- 仿真器**不复制**注入器、内核模块、出货 `.so` —— 那些与桌面预览无关
+**`overlay/` 是只读副本。** 觉得浮层哪里不对，去主项目改，再同步回来 ——
+在这里打补丁会让副本和真机分叉，而分叉没有任何东西会提醒你。
 
-完整说明、工作流、以及「为什么改标签文案会让测试变红」这个真实教训，
+| 机制 | 作用 |
+|---|---|
+| `sync_overlay.py --check` | 检测漂移，有差异 exit 1，可挂 CI |
+| `sync_overlay.py` 默认拒绝脏工作树 | 否则副本对应不到任何 commit，别人无法复现 |
+| `overlay/PROVENANCE.txt` | 记来源 commit + 每个文件摘要 |
+| 只复制 3 个文件 | 注入器 / 内核模块 / 出货 `.so` 与桌面预览无关，不进来 |
+
+完整说明、典型工作流，以及「为什么上游改个标签文案会让测试变红」这个真实教训，
 见 **[UPSTREAM.md](UPSTREAM.md)**。
 
 ## 它是怎么做到「跑真代码」的
@@ -155,7 +228,7 @@ sim/sim_sony.c     ─┘         ↑
 | 实时取景画面 | 程序生成的静物 或 你上传的照片 | `sim/render.py` |
 | `zvc_fl4.ko` 的成像 | 近似色阶 或 真的 `.cube` | `sim/grade.py` / `sim/cube.py` |
 
-对 `overlay/look_ui.c` 的改动**只有三处 `#ifdef A7C_SIM`**
+对 `overlay/look_ui.c` 的改动**只有五处 `#ifdef A7C_SIM` 替换块**
 （`dlsym` / `svc #0` / 时钟）加文件末尾两个只读导出。
 不带 `-DA7C_SIM` 编译时它们全部消失 —— 也就是说，**这里是相机上跑的那份代码**。
 
@@ -170,6 +243,7 @@ python sim/check_slider.py   # 端到端：自起服务 + 真实样片 + 量饱�
 python sim/check_lut.py      # .cube 正确性：身份 LUT 必须逐像素还原（实测误差 0 级）
 python sim/check_page.py     # 浏览器冒烟：开机门禁→快门→点火→长按→点选→拖滑块
 python tools/check_ui_layout.py   # 静态：布局常量自洽、命中区不重叠
+python tools/check_ship_parity.py  # 出货等价：overlay/ 与主项目编译出的字节必须相同
 ```
 
 点击坐标**不写死**：行、翻页键、滑块范围都从场景 JSON 或 C 侧状态探测出来
@@ -257,7 +331,7 @@ python tools/check_ui_layout.py   # 静态：布局常量自洽、命中区不�
 ## 目录
 
 ```
-overlay/            相机上真实运行的浮层源码（原样，仅三处 #ifdef）
+overlay/            相机上真实运行的浮层源码（原样，仅几处 #ifdef）
 sim/build.py        编 DLL（zig cc，host 构建，不是出货产物）
 sim/sim_hal.h       仿真边界：syscall / 时钟 / dlsym / 0x7E5D 的替身声明
 sim/sim_sony.c      假 Sony SDK + 假内核通道 + 场景序列化
@@ -270,9 +344,16 @@ sim/sim.html        相机外框 + 三张 canvas + 事件源
 sim/scenarios.py    16 条版式/状态机断言
 sim/check_*.py      成像层、滑块、LUT、浏览器的端到端自检
 lut/                放 <槽号>.cube 即启用真滤镜
-tools/              sync_overlay.py（从主项目同步）+ 静态布局校验
+tools/              sync_overlay.py（同步）+ check_ship_parity.py（出货等价）+ 布局校验
 overlay/PROVENANCE.txt  副本的溯源记录（自动生成）
 assets/             程序生成的样片与截图（无第三方素材）
+
+README.md           就是这份：为谁做、怎么跑
+UPSTREAM.md         与主项目的衔接、同步、改版式的工作流
+SECURITY.md         它永不触碰什么（逐条可核查）
+RISKS.md            它证明不了什么
+NOTICE.md           代码来源、许可、商标
+CONTRIBUTING.md     改动规则，尤其"别动 overlay/"
 ```
 
 ---
@@ -291,5 +372,7 @@ assets/             程序生成的样片与截图（无第三方素材）
 
 ## 一句话总结
 
-**它让你十秒看到改动的效果，代价是颜色只是近似。**
-想验颜色请上真机；想验界面，用它。
+**主项目负责让浮层在相机上跑起来，这里负责让你在装进相机之前，
+就知道它长什么样、点得到不到、按不按得动。**
+
+十秒一轮，代价是颜色只是近似。想验颜色请上真机；想验界面，用它。

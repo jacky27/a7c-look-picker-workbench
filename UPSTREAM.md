@@ -97,7 +97,7 @@ mangled 符号）和内核模块（`write(0x7E5D, …)`）。电脑上这两样�
 替身通过 `dlsym` 暴露给浮层，符号名与真机完全一致 ——
 所以浮层**不知道自己跑在电脑上**。
 
-### 3. 三处 `#ifdef A7C_SIM` 是唯一的改动
+### 3. 几处 `#ifdef A7C_SIM` 是唯一的改动
 
 `overlay/look_ui.c` 里只有三个地方被包在 `#ifdef A7C_SIM` 里：
 
@@ -107,10 +107,20 @@ mangled 符号）和内核模块（`write(0x7E5D, …)`）。电脑上这两样�
 /* 时钟换成虚拟时钟 */
 ```
 
-加文件末尾两个只读导出（`a7c_sim_menu()` / `a7c_sim_reset()`）。
-**不带 `-DA7C_SIM` 编译时这些全部消失**，所以同一份文件还能交叉编译成
-相机上的 `.so`。这是本仓库敢声称"跑真代码"的依据，也是 CONTRIBUTING 里
-要求出货构建必须通过的原因。
+具体是五处替换块（`dlsym` 解析、`svc #0` 内核通道、时钟、`aapcs` 调用约定、
+`sim_hal.h` 注入）加文件末尾一处只读导出（`a7c_sim_menu()` / `a7c_sim_reset()`）。
+
+**不带 `-DA7C_SIM` 编译时这些全部消失**，所以同一份文件还能交叉编译成相机上的 `.so`，
+且编出来的字节与主项目完全相同 —— 这一条由 `tools/check_ship_parity.py` 守着：
+
+```
+[OK   ] look_ui.c       6410 B shipped bytes identical
+[OK   ] look_menu.c     1004 B shipped bytes identical
+```
+
+它比的是 `.text` + `.rodata` + `.data`。**`.rodata` 必须算进去**：
+颜色表（`C_MUTED` 那些）在只读数据段，只比代码段会漏掉「有人在这里调了个 alpha」，
+而这个脚本的第一版正好漏过。
 
 ### 4. 场景 → 画面
 

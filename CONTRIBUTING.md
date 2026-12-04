@@ -1,5 +1,8 @@
 # 参与贡献
 
+> 本仓库服务于 [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)。
+> 想改**浮层行为**请去那边；想改**仿真器**才在这里。
+
 先读 [`RISKS.md`](RISKS.md)。这个项目的**价值边界**很清楚：
 它证明界面与逻辑，不证明颜色与硬件。改动如果越过这条线，会被拒。
 
@@ -67,6 +70,15 @@ arm-none-linux-gnueabihf-gcc -c -O2 -Wall -Wextra -Werror -fPIC \
 ```
 
 提交前跑这条。加了 `-Werror`，任何新警告都算失败。
+
+更好的是跑这个 —— 它不只是「能编译」，而是要求**编出来的字节与主项目完全一致**：
+
+```bash
+python tools/check_ship_parity.py --from ../A7C滤镜
+```
+
+比对 `.text` / `.rodata` / `.data`，跳过符号与调试表（那些带文件名和行号，
+`#ifdef` 会让它们合法地不同）。**如果你在这里给 `overlay/` 打了补丁，这条必红。**
 
 ---
 

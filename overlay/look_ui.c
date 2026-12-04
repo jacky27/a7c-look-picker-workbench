@@ -285,6 +285,12 @@ static const unsigned char C_CELL[4] = {0, 0, 0, A_PANEL};     /* idle row */
 static const unsigned char C_CELL_SEL[4] = {26, 12, 4, 58};    /* current row, warm */
 static const unsigned char C_CELL_PRESSED[4] = {234, 114, 36, 170};
 static const unsigned char C_ACCENT[4] = {234, 106, 28, 255};
+/* "You were using this one." Only shown while the look is OFF (sel == 0), so a
+ * row can never be both current and remembered. Dim orange -- same hue as the
+ * live marker, a third of the weight, so it reads as a memory rather than a
+ * selection. Without it, pressing 原色 left 18 rows with no marking at all and
+ * no way back except hunting through 4 pages. */
+static const unsigned char C_ACCENT_IDLE[4] = {234, 106, 28, 90};
 static const unsigned char C_MUTED[4] = {150, 160, 175, 80};
 static const unsigned char C_SEG_OFF[4] = {34, 39, 48, 232};
 static const unsigned char C_DISABLED[4] = {26, 30, 37, 70};
@@ -418,6 +424,10 @@ static void draw(void) {
         }
         int pressed = m->selected == row;
         int is_cur = index == cur;
+        /* Remembers the last look while the look is off. `last` has existed
+         * since v2.0 but was only ever written -- nothing read it, so there was
+         * no memory at all, not even within one power cycle. */
+        int is_last = m->sel == 0 && m->last > 0 && index == m->last - 1;
 
         /* The rule fills the 1 px the cell leaves free in its 59 px pitch. */
         place(ui.panels[RULE(row)], 0, STRIP_ROW_X0, y + STRIP_CELL_H,
@@ -429,7 +439,8 @@ static void draw(void) {
         ui.set_color(ui.panels[row],
                      pressed ? C_CELL_PRESSED : (is_cur ? C_CELL_SEL : C_CELL));
         place(ui.accents[row], 0, STRIP_ROW_X0, y, STRIP_ACCENT_W, STRIP_CELL_H);
-        ui.set_color(ui.accents[row], is_cur ? C_ACCENT : C_MUTED);
+        ui.set_color(ui.accents[row],
+                     is_cur ? C_ACCENT : (is_last ? C_ACCENT_IDLE : C_MUTED));
         strip_text(ui.texts[L_ROW0 + row], sizeof ui.texts[0], index);
         place(ui.labels[L_ROW0 + row], 1, STRIP_ROW_X0 + 14,
               y + (STRIP_CELL_H - 24) / 2, STRIP_ROW_X1 - STRIP_ROW_X0 - 22, 24);

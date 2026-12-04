@@ -1,5 +1,8 @@
 # 安全说明
 
+> 本仓库是 [a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker)
+> 的开发工作台。**产品与装机在那里，这里只做桌面预览。**
+
 这份文档只讲**事实**，不写承诺。每条都可以在代码里核查，行号可能随版本变化，
 但函数名与结构不会。
 

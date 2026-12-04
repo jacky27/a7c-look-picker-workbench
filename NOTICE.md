@@ -51,7 +51,7 @@
 - Required Notice: Copyright 2026 A6400 Extra-Menu contributors
 - 许可：PolyForm Noncommercial 1.0.0
 
-本仓库对其改动：仅在上游浮层源码中加入三处 `#ifdef A7C_SIM`
+本仓库对其改动：仅在上游浮层源码中加入五处 `#ifdef A7C_SIM` 替换块
 （`dlsym` → 替身符号表、`svc #0` → 记录函数、时钟 → 虚拟时钟）
 以及文件末尾两个只读导出函数。**不带 `-DA7C_SIM` 编译时这些改动全部消失。**
 
