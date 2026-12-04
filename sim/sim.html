@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%273%27 fill=%27%23ea6a1c%27/%3E%3C/svg%3E">
+<title>α7C LOOK Picker — 主机仿真器</title>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#141920; --line:#232b35; --fg:#e6ecf2; --muted:#8b97a6;
+    --accent:#ea6a1c;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:radial-gradient(1200px 700px at 30% -10%,#1a2028,#08090b 70%);
+       color:var(--fg);font:14px/1.5 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+       display:flex;flex-direction:column;min-height:100%}
+  header{padding:12px 22px;border-bottom:1px solid var(--line);display:flex;gap:14px;
+         align-items:baseline;flex-wrap:wrap}
+  header h1{font-size:14px;margin:0;font-weight:600;letter-spacing:.02em}
+  header .tag{font-size:12px;color:var(--muted)}
+  main{display:flex;gap:22px;padding:20px 22px 30px;align-items:flex-start;
+       justify-content:center;flex-wrap:wrap;flex:1}
+
+  /* ---- camera body ---- */
+  .body{position:relative;border-radius:22px;padding:18px 26px 22px;
+        background:linear-gradient(160deg,#2a2e33,#15181b 55%,#0f1214);
+        box-shadow:0 24px 60px -20px #000, inset 0 1px 0 #3a4046, inset 0 -2px 6px #000;
+        border:1px solid #2b3138}
+  .body .brand{position:absolute;top:7px;left:26px;font-size:10px;letter-spacing:.34em;
+        color:#5d666f;font-weight:600}
+  .body .model{position:absolute;top:6px;right:26px;font-size:10px;letter-spacing:.18em;
+        color:#4d555d}
+  .body .grip{position:absolute;right:8px;top:26%;width:10px;height:52%;border-radius:6px;
+        background:repeating-linear-gradient(#22282e,#22282e 3px,#1a1f24 3px,#1a1f24 6px)}
+  .bezel{border-radius:12px;padding:10px;background:linear-gradient(#0a0b0d,#050607);
+        box-shadow:inset 0 0 0 1px #2a3037, inset 0 3px 12px #000}
+
+  .screen{position:relative;width:840px;height:630px;border-radius:6px;overflow:hidden;
+          background:#000;cursor:crosshair;touch-action:none}
+  .screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+  /* screen glare + scanlines */
+  .glare{position:absolute;inset:0;pointer-events:none;
+         background:linear-gradient(122deg,rgba(255,255,255,.11) 0%,rgba(255,255,255,.03) 26%,
+                    rgba(255,255,255,0) 46%);mix-blend-mode:screen}
+  .scanline{position:absolute;inset:0;pointer-events:none;opacity:.05;
+         background:repeating-linear-gradient(0deg,#000 0 1px,transparent 1px 3px)}
+
+  /* boot overlay */
+  .boot{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;gap:14px;color:#cfd7de;z-index:5}
+  .boot.hide{display:none}
+  .boot .title{font-size:13px;letter-spacing:.28em;color:#7d8792}
+  .boot .bar{width:300px;height:3px;background:#1b2128;border-radius:2px;overflow:hidden}
+  .boot .bar i{display:block;height:100%;width:0;background:var(--accent);
+        transition:width .18s linear}
+  .boot .phase{font-size:12.5px;color:#9aa5b1;min-height:20px;text-align:center;
+        font-variant-numeric:tabular-nums}
+  .boot .hint{font-size:11.5px;color:#5f6973;max-width:430px;text-align:center;line-height:1.7}
+
+  /* ---- side panel ---- */
+  aside{width:330px;min-width:300px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:12px 14px}
+  .card h2{font-size:11.5px;margin:0 0 9px;color:var(--muted);font-weight:600;
+        letter-spacing:.1em;display:flex;justify-content:space-between}
+  dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:13px}
+  dt{color:var(--muted)}
+  dd{margin:0;font-variant-numeric:tabular-nums}
+  .accent{color:var(--accent)}
+  button{background:#1c232c;color:var(--fg);border:1px solid #2c3641;border-radius:8px;
+        padding:9px 12px;font:inherit;cursor:pointer;transition:background .12s,border-color .12s}
+  button:hover:not(:disabled){border-color:#3d4a5a;background:#222b36}
+  button:disabled{opacity:.42;cursor:not-allowed}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#1b1005;font-weight:700}
+  button.primary:hover:not(:disabled){background:#f5792a;border-color:#f5792a}
+  button.primary.held{background:#c2530f;border-color:#c2530f}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .row > button{flex:1;min-width:92px}
+  .nextstep{margin-top:8px;font-size:12.5px;color:#ffcf9a;background:#241a10;
+       border:1px solid #4a331a;border-radius:7px;padding:7px 10px;line-height:1.55}
+  .nextstep.ok{color:#9fd8b0;background:#101d15;border-color:#20402c}
+  .steps{margin:10px 0 0 17px;padding:0;font-size:12.5px;color:#c3ccd6}
+  .steps li{margin:4px 0}
+  .steps li.done{color:#7f8a96;text-decoration:line-through}
+  .steps li.now{color:var(--accent);font-weight:600}
+  code{background:#0d1218;padding:1px 5px;border-radius:4px;font-size:11.5px;color:#c8d3df}
+  .log{font:11.5px/1.7 Consolas,monospace;color:#9fb0c0;max-height:120px;overflow:auto;
+       white-space:pre-wrap}
+  .kv{display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0}
+  .kv span{color:var(--muted)}
+  .kv b{font-variant-numeric:tabular-nums}
+  .badge{font-size:11px;padding:1px 7px;border-radius:10px;background:#1f2a33;color:#8fa0b0}
+  .badge.on{background:#2a2016;color:var(--accent)}
+  .badge.bad{background:#2a1614;color:#d9584b}
+  .warnbox{font-size:12px;color:#b9a07a;background:#1d1811;border:1px solid #3a2f1e;
+        border-radius:8px;padding:8px 10px;margin-top:8px;display:none}
+  .warnbox.show{display:block}
+  .frozen{filter:saturate(.15) brightness(.55) contrast(1.4)}
+  .usb{display:flex;align-items:center;gap:7px;margin-top:10px;font-size:12.5px;
+       color:#aab6c2;cursor:pointer;user-select:none}
+  .usb input{accent-color:var(--accent);width:14px;height:14px;cursor:pointer}
+  .usbhint{display:none;font-size:12px;color:#8f9aa6;background:#141a21;border:1px solid #263040;
+       border-radius:7px;padding:7px 9px;margin-top:7px;line-height:1.6}
+  .usbhint.show{display:block}
+  .upl{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .upl label{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;
+       background:#1c232c;border:1px dashed #33404d;border-radius:8px;padding:8px 10px;
+       font-size:12.5px;color:#b6c2cf;cursor:pointer;transition:border-color .12s,color .12s}
+  .upl label:hover{border-color:var(--accent);color:#e6ecf2}
+  .upl input{display:none}
+  .upl+.note{font-size:11.5px;color:#6d7883;margin-top:6px;line-height:1.6}
+  .nohint{display:none;font-size:12px;color:#e8b06a;background:#241c10;
+       border:1px solid #4a3a1e;border-radius:7px;padding:7px 9px;margin-top:8px;line-height:1.6}
+  .nohint.show{display:block}
+  .mixrow{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .mixbar{flex:1;height:6px;border-radius:3px;background:#1d242c;overflow:hidden}
+  .mixbar i{display:block;height:100%;background:linear-gradient(90deg,#5a6470,var(--accent));
+       width:0;transition:width .18s}
+  .mixpct{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:38px;
+       text-align:right}
+  .screen.usb-on::after{content:"USB · SERVICE MODE";position:absolute;left:50%;top:14px;
+       transform:translateX(-50%);font-size:11px;letter-spacing:.18em;color:#e8d8b0;
+       background:rgba(20,16,8,.72);padding:3px 10px;border-radius:4px;z-index:4;
+       pointer-events:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>α7C LOOK Picker 主机仿真器</h1>
+  <span class="tag">浮层与状态机 = <code>src/look_ui.c</code> + <code>src/look_menu.c</code> 原样编译；
+     成像变色由 <code>sim/grade.py</code> 近似（内核 LUT 跑不了）</span>
+</header>
+
+<main>
+  <div class="body" id="cam">
+    <div class="brand">SONY</div>
+    <div class="model">ILCE-7C · FW 2.00</div>
+    <div class="grip"></div>
+    <div class="bezel">
+      <div class="screen" id="screen">
+        <canvas id="cvLive" width="1280" height="960"></canvas>
+        <canvas id="cvLook" width="1280" height="960"></canvas>
+        <canvas id="cvUI" width="1280" height="960"></canvas>
+        <div class="scanline"></div>
+        <div class="glare"></div>
+        <div class="boot" id="boot">
+          <div class="title">ILCE-7C</div>
+          <div class="bar"><i id="bootBar"></i></div>
+          <div class="phase" id="bootPhase">开机…</div>
+          <div class="hint">真机冷启动要等 30 s – 1 min：这段时间 <code>zvc-boot.sh</code> 正在换 loader、
+            装载浮层，按 MENU 或戳屏幕容易把整机冻死。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside>
+    <div class="card">
+      <h2>操作 <span id="phaseBadge" class="badge">booting</span></h2>
+      <div class="row">
+        <button id="btnShutter">半按快门</button>
+        <button id="btnTouch" disabled>轻触屏幕</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnMenu" class="primary" disabled>长按 MENU</button>
+        <button id="btnReset">重启</button>
+      </div>
+      <div class="nextstep" id="nextStep">开机中…</div>
+      <label class="usb"><input type="checkbox" id="chkUsb">
+        <span>USB 连着相机（service mode）</span></label>
+      <div class="usbhint" id="usbHint">取景已挂起：点选仍会下发，但画面不刷新。拔线才看得到变色。</div>
+      <ol class="steps" id="steps">
+        <li data-k="boot">等开机完成</li>
+        <li data-k="shutter">半按快门，激活触摸面板</li>
+        <li data-k="ignite">轻触屏幕一次，触发 dlopen 点火</li>
+        <li data-k="menu">长按 MENU 2 秒呼出浮层</li>
+        <li data-k="use">双击行选 look，拖滑块调强度</li>
+      </ol>
+      <div class="warnbox" id="freezeWarn">
+        <b>整机冻死（A7C-006 复现）</b><br>
+        开机装载期间按了 MENU。真机上这一幕是 UI 僵住、只能拔电池。点「重启」重来，
+        这次先等进度条走完。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>取景图片 <span id="plateTag" class="badge">内置静物</span></h2>
+      <div class="upl">
+        <label for="fImg">＋ 加载自己的图片</label>
+        <input type="file" id="fImg" accept="image/*">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnPlateReset" style="flex:1">恢复内置静物</button>
+      </div>
+      <div class="note">任意 JPG / PNG，会按 4:3 居中裁切。载入后 18 档全部按你的照片重新出图。</div>
+    </div>
+
+    <div class="card">
+      <h2>当前 look</h2>
+      <div class="kv"><span>槽位</span><b id="s-look" class="accent">—</b></div>
+      <div class="kv"><span>成像来源</span><b id="s-src">—</b></div>
+      <div class="kv"><span>强度</span><b id="s-strength">—</b></div>
+      <div class="kv"><span>下发次数</span><b id="s-apply">0</b></div>
+      <div class="kv"><span>packed</span><b id="s-packed">—</b></div>
+      <div class="mixrow">
+        <div class="mixbar"><i id="mixBar"></i></div>
+        <div class="mixpct" id="mixPct">—</div>
+      </div>
+      <div class="nohint" id="noLook">
+        还没选 look（槽位 0）。滑块调的是「当前 look 的强度」，没有 look 时它只能下发 0，<b>画面不会有任何变化</b>。
+        先双击左边列表里的一行，再来拖滑块。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>状态（读自 C 侧）</h2>
+      <dl>
+        <dt>attach</dt><dd id="s-attach">-</dd>
+        <dt>visible</dt><dd id="s-visible">-</dd>
+        <dt>page</dt><dd id="s-page">-</dd>
+        <dt>sel</dt><dd id="s-sel">-</dd>
+        <dt>btn / drag</dt><dd id="s-btn">-</dd>
+        <dt>dbg[4] / dbg[6]</dt><dd id="s-dbg">-</dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h2>内核通道（模拟）</h2>
+      <div class="log" id="log">还没有下发</div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const screenEl = $('screen');
+const cvLive = $('cvLive'), cvLook = $('cvLook'), cvUI = $('cvUI');
+const ctxLive = cvLive.getContext('2d'), ctxLook = cvLook.getContext('2d'),
+      ctxUI = cvUI.getContext('2d');
+
+let scene = null, down = false;
+let phase = 'boot';                 // boot | ready | shutter | live | frozen
+let lookSlot = 0, lookStrength = 10;
+let usbMode = false;
+
+/* ---------- boot sequence (mirrors the real 30 s – 1 min wait) ---------- */
+const BOOT_MS = 37000;              // zvc-boot.sh gets its turn ~37 s in
+const BOOT_SPEED = 12;              // compress into ~3 s of wall clock
+let bootT0 = performance.now();
+
+const STEPS = ['boot','shutter','ignite','menu','use'];
+const CUR = {boot:0, ready:1, shutter:2, live:3, frozen:0};
+
+function setPhase(p){
+  phase = p;
+  const badge = $('phaseBadge');
+  badge.textContent = {boot:'booting', ready:'等快门', shutter:'触摸已激活',
+                       live:'就绪', frozen:'已冻死'}[p];
+  badge.className = 'badge' + (p === 'live' ? ' on' : (p === 'frozen' ? ' bad' : ''));
+  $('btnMenu').disabled = !(p === 'live');
+  $('btnShutter').disabled = !(p === 'ready');
+  $('btnTouch').disabled = !(p === 'shutter');
+  const next = $('nextStep');
+  if (next) {
+    const msg = {
+      boot:    '开机中，等进度条走完。这期间按 MENU 会冻屏（A7C-006 的真实行为）。',
+      ready:   '下一步：点「半按快门」，触摸面板才会醒（固件行为，不是插件的问题）。',
+      shutter: '下一步：点「轻触屏幕」一次，触发 dlopen 点火，浮层才挂得上。',
+      live:    '可以长按 MENU 了（按住 2 秒以上）；或直接按住键盘 M。',
+      frozen:  '整机已冻死。点「重启」，这次等开机走完再操作。',
+    }[p] || '';
+    next.textContent = msg;
+    next.className = 'nextstep' + (p === 'live' ? ' ok' : '');
+  }
+  screenEl.classList.toggle('frozen', p === 'frozen');
+  const cur = CUR[p] ?? 0;
+  document.querySelectorAll('#steps li').forEach(li => {
+    const i = STEPS.indexOf(li.dataset.k);
+    li.className = i < cur ? 'done' : (i === cur ? 'now' : '');
+  });
+}
+
+function bootTick(){
+  if (phase !== 'boot') return;
+  const ms = (performance.now() - bootT0) * BOOT_SPEED;
+  const pct = Math.min(100, ms / BOOT_MS * 100);
+  $('bootBar').style.width = pct + '%';
+  $('bootPhase').textContent =
+    pct < 30 ? `开机自检… ${(ms/1000).toFixed(1)} s` :
+    pct < 88 ? `zvc-boot.sh 换 loader / 装浮层… ${(ms/1000).toFixed(1)} s` :
+               `浮层已装载 ${(ms/1000).toFixed(0)} s`;
+  if (ms >= BOOT_MS){
+    $('boot').classList.add('hide');
+    setPhase('ready');
+  }
+}
+
+/* ---------- image plates ---------- */
+let plateStamp = 0;
+const imgLive = new Image();
+imgLive.src = `/plate/0.jpg?t=0`;
+
+const gradeCache = new Map();       /* key: `${slot}:${plateStamp}` */
+let imgLook = null;
+
+function reloadPlates(){
+  plateStamp = (scene && scene.plate && scene.plate.stamp) || plateStamp;
+  gradeCache.clear();
+  imgLook = null;
+  imgLive.onload = () => { drawLive(); if (lookSlot > 0) loadLook(lookSlot); };
+  imgLive.src = `/plate/0.jpg?t=${plateStamp}`;
+  if (lookSlot > 0) loadLook(lookSlot);
+}
+
+function loadLook(slot){
+  if (slot <= 0){ imgLook = null; drawLook(); return; }
+  const key = `${slot}:${plateStamp}`;
+  if (gradeCache.has(key)){ imgLook = gradeCache.get(key); drawLook(); return; }
+  const im = new Image();
+  im.onload = () => {
+    gradeCache.set(key, im);
+    if (slot === lookSlot){ imgLook = im; drawLook(); }
+  };
+  im.src = `/plate/${slot}.jpg?t=${plateStamp}`;
+}
+
+/* Must match grade.strength_blend(): 1 -> 25 %, 10 -> 100 %.
+   A 1:0 mapping made the whole lower half of the slider look dead. */
+const STRENGTH_FLOOR = 0.25;
+function strengthBlend(st){
+  const v = Math.max(1, Math.min(10, st | 0));
+  return STRENGTH_FLOOR + (1 - STRENGTH_FLOOR) * (v - 1) / 9;
+}
+
+function drift(){
+  const t = performance.now() / 1000;
+  return [Math.sin(t * 0.7) * 1.6 + Math.sin(t * 1.9) * 0.7,
+          Math.cos(t * 0.53) * 1.3 + Math.cos(t * 2.3) * 0.5];
+}
+
+function drawLive(){
+  if (usbMode) return;                 /* frozen frame, no drift, no refresh */
+  ctxLive.setTransform(2,0,0,2,0,0);
+  ctxLive.fillStyle = '#000';
+  ctxLive.fillRect(0, 0, 640, 480);
+  if (imgLive.complete && imgLive.naturalWidth){
+    const [dx, dy] = drift();
+    ctxLive.drawImage(imgLive, dx - 2, dy - 2, 644, 484);
+  }
+}
+
+function drawLook(){
+  if (usbMode) return;                 /* service mode: the finder is frozen */
+  ctxLook.setTransform(2,0,0,2,0,0);
+  ctxLook.clearRect(0, 0, 640, 480);
+  if (!imgLook || lookSlot === 0) return;
+  const [dx, dy] = drift();
+  ctxLook.globalAlpha = strengthBlend(lookStrength);
+  ctxLook.drawImage(imgLook, dx - 2, dy - 2, 644, 484);
+  ctxLook.globalAlpha = 1;
+}
+
+/* ---------- overlay widgets (from the C scene) ---------- */
+function drawUI(){
+  if (!scene) return;
+  ctxUI.setTransform(2,0,0,2,0,0);
+  ctxUI.clearRect(0, 0, 640, 480);
+  ctxUI.textBaseline = 'middle';
+  for (const n of scene.nodes){
+    const [r,g,b,a] = n.c;
+    ctxUI.globalAlpha = a / 255;
+    if (n.k === 1){
+      ctxUI.fillStyle = `rgb(${r},${g},${b})`;
+      ctxUI.fillRect(n.x, n.y, n.w, n.h);
+    } else if (n.t){
+      ctxUI.fillStyle = `rgb(${r},${g},${b})`;
+      const fs = Math.max(11, Math.min(17, Math.round(n.h * 0.62)));
+      ctxUI.font = `${fs}px "Microsoft YaHei","PingFang SC",sans-serif`;
+      let tx = n.x;
+      if (n.w < 60){ const m = ctxUI.measureText(n.t); tx = n.x + (n.w - m.width) / 2; }
+      ctxUI.fillText(n.t, tx, n.y + n.h / 2 + 1);
+    }
+  }
+  ctxUI.globalAlpha = 1;
+}
+
+/* ---------- server sync ---------- */
+/* Responses can land out of order (90 ms polling + a POST in flight). A stale
+   scene would then overwrite a fresh one, which shows up as the slider readout
+   jumping backwards. The server stamps every payload with its virtual clock, so
+   anything older than what we already drew is simply dropped. */
+let lastClock = -1;
+
+function paint(s){
+  if (typeof s.clock === "number"){
+    if (s.clock + 1 < lastClock) return;     /* older than what we have */
+    lastClock = s.clock;
+  }
+  scene = s;
+  const next = s.slot < 0 ? 0 : s.slot;
+  if (next !== lookSlot){ lookSlot = next; loadLook(next); }
+  lookStrength = s.menu.strength;
+  drawUI(); drawLook();
+
+  $('s-look').textContent = s.slot <= 0 ? '0（无 look）' : `${s.slot} · ${s.look_name}`;
+  const lut = s.lut || {};
+  $('s-src').innerHTML = (s.slot > 0 && lut.mode === 'cube')
+    ? '<span style="color:#5ac37a">真 .cube 3D LUT</span>'
+    : '<span style="color:#8b97a6">近似色阶（grade.py）</span>';
+  $('s-strength').textContent = `${s.menu.strength} / 10`;
+  $('s-apply').textContent = s.applies;
+  $('s-packed').textContent = s.applies ? '0x' + (s.packed >>> 0).toString(16).padStart(8,'0') : '—';
+
+  const pct = s.blend != null ? s.blend : Math.round(strengthBlend(s.menu.strength) * 100);
+  $('mixBar').style.width = pct + '%';
+  $('mixPct').textContent = pct + '%';
+  $('noLook').classList.toggle('show', (s.slot <= 0));
+
+  const p = s.plate || {};
+  $('plateTag').textContent = p.user ? (p.name || '已加载') : '内置静物';
+  $('plateTag').className = 'badge' + (p.user ? ' on' : '');
+  if (p.stamp != null && p.stamp !== plateStamp){ reloadPlates(); }
+  $('s-attach').textContent = s.attach;
+  $('s-visible').textContent = s.menu.visible ? '1（打开）' : '0（关）';
+  $('s-page').textContent = `${s.menu.page + 1}`;
+  $('s-sel').textContent = s.menu.sel === 0 ? '0（无 look）' : s.menu.sel;
+  $('s-btn').textContent = `${s.menu.btn} / ${s.menu.dragging}`;
+  $('s-dbg').textContent = `${s.dbg[4]} / ${s.dbg[6]}`;
+  const log = s.history.map(h => `slot=${String(h.slot).padStart(2)}  ` +
+      `packed=0x${(h.packed>>>0).toString(16).padStart(8,'0')}  #${h.applies}`).join('\n');
+  $('log').textContent = log || '还没有下发';
+}
+
+/* Events must reach the camera in the order they happened.
+   Two independent fetches can arrive out of order, which turns a fast
+   down/up pair into "up then down" -- the tap is then silently lost or the
+   overlay stays in a pressed state. So everything is funneled through one
+   promise chain: the next request only starts after the previous one answered. */
+let sendChain = Promise.resolve();
+
+function post(ev){
+  sendChain = sendChain
+    .catch(() => {})
+    .then(async () => {
+      const r = await fetch('/event', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify(ev)});
+      const s = await r.json();
+      if (s.error) console.error(s.error); else paint(s);
+      return s;
+    });
+  return sendChain;
+}
+
+let pollBusy = false;
+async function poll(){
+  if (pollBusy || phase === 'boot' || phase === 'frozen') return;
+  pollBusy = true;
+  try{
+    const r = await fetch('/scene');
+    paint(await r.json());
+  }catch(e){ /* server restarting */ }
+  pollBusy = false;
+}
+
+/* ---------- animation loop ---------- */
+function loop(){
+  bootTick(); drawLive(); drawLook();
+  requestAnimationFrame(loop);
+}
+loop();
+setInterval(poll, 90);
+
+/* ---------- input ---------- */
+function pos(e){
+  const b = screenEl.getBoundingClientRect();
+  return {x: Math.round((e.clientX - b.left) / b.width * 640),
+          y: Math.round((e.clientY - b.top) / b.height * 480)};
+}
+const uiReady = () => phase === 'live';
+
+screenEl.addEventListener('pointerdown', e => {
+  if (!uiReady()) return;
+  screenEl.setPointerCapture(e.pointerId);
+  down = true; const p = pos(e); post({type:'down', ...p});
+});
+screenEl.addEventListener('pointermove', e => {
+  if (!down || !uiReady()) return;
+  const p = pos(e); post({type:'move', ...p});
+});
+screenEl.addEventListener('pointerup', e => {
+  if (!down) return;
+  down = false; const p = pos(e); post({type:'up', ...p});
+});
+screenEl.addEventListener('pointercancel', e => {
+  if (!down) return;
+  down = false; const p = pos(e); post({type:'up', ...p});
+});
+
+/* MENU: press and hold, mouse on the button or the M key */
+const bm = $('btnMenu');
+function menuDown(){
+  if (bm.disabled) return;
+  bm.classList.add('held'); bm.textContent = 'MENU 按住中…';
+  post({type:'menu', down:true});
+}
+function menuUp(){
+  if (!bm.classList.contains('held')) return;
+  bm.classList.remove('held'); bm.textContent = '长按 MENU';
+  post({type:'menu', down:false});
+}
+bm.addEventListener('pointerdown', e => {
+  if (phase === 'boot'){                   /* A7C-006: pressing during the swap */
+    e.preventDefault(); e.stopPropagation();
+    setPhase('frozen');
+    $('freezeWarn').classList.add('show');
+    return;
+  }
+  e.preventDefault(); bm.setPointerCapture(e.pointerId); menuDown();
+});
+bm.addEventListener('pointerup', menuUp);
+bm.addEventListener('pointerleave', () => menuUp());
+addEventListener('pointerup', () => menuUp());
+addEventListener('keydown', e => {
+  if ((e.key === 'm' || e.key === 'M') && !e.repeat){
+    if (phase === 'boot'){ setPhase('frozen'); $('freezeWarn').classList.add('show'); }
+    else menuDown();
+  }
+});
+addEventListener('keyup', e => { if (e.key === 'm' || e.key === 'M') menuUp(); });
+
+$('chkUsb').onchange = e => {
+  usbMode = e.target.checked;
+  screenEl.classList.toggle('usb-on', usbMode);
+  $('usbHint').classList.toggle('show', usbMode);
+  if (usbMode) {
+    // freeze the last finder frame, exactly like the body does when USB opens
+    const snap = document.createElement('canvas');
+    snap.width = cvLive.width; snap.height = cvLive.height;
+    snap.getContext('2d').drawImage(cvLive, 0, 0);
+    ctxLive.setTransform(1,0,0,1,0,0);
+    ctxLive.clearRect(0, 0, cvLive.width, cvLive.height);
+    ctxLive.drawImage(snap, 0, 0);
+  }
+};
+
+$('btnShutter').onclick = () => { if (phase === 'ready') setPhase('shutter'); };
+$('btnTouch').onclick = () => { if (phase === 'shutter') setPhase('live'); };
+
+$('fImg').onchange = async e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const tag = $('plateTag');
+  tag.textContent = '载入中…'; tag.className = 'badge';
+  try{
+    const dataUrl = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = () => rej(new Error('读取文件失败'));
+      fr.readAsDataURL(file);
+    });
+    const r = await fetch('/upload', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({image: dataUrl, name: file.name})});
+    const info = await r.json();
+    if (info.error) throw new Error(info.error);
+    plateStamp = info.stamp;
+    await post({type:'tick'});          // pull fresh scene (includes new stamp)
+    reloadPlates();
+  }catch(err){
+    tag.textContent = '载入失败'; tag.className = 'badge bad';
+    console.error(err);
+  }finally{
+    e.target.value = '';
+  }
+};
+
+$('btnPlateReset').onclick = async () => {
+  const r = await fetch('/plate/reset', {method:'POST'});
+  const info = await r.json();
+  plateStamp = info.stamp;
+  await post({type:'tick'});
+  reloadPlates();
+};
+
+$('btnReset').onclick = async () => {
+  $('freezeWarn').classList.remove('show');
+  $('boot').classList.remove('hide');
+  $('bootBar').style.width = '0%';
+  $('bootPhase').textContent = '开机…';
+  bootT0 = performance.now();
+  lookSlot = 0; lookStrength = 10; imgLook = null;
+  ctxLook.clearRect(0, 0, 640, 480);
+  await post({type:'reset'});
+  setPhase('boot');
+};
+
+/* The server keeps the overlay state between page loads. Reloading the page
+   therefore used to leave the overlay *already open* on the server, so the next
+   long press of MENU toggled it CLOSED -- which reads as "MENU does nothing any
+   more". A page load is a cold boot: reset the body first, then run the gates.
+   The uploaded viewfinder plate is intentionally preserved by /event?reset. */
+setPhase('boot');
+(async () => {
+  try {
+    lastClock = -1;
+    await post({type:'reset'});
+  } catch (e) { /* server not up yet: poll() will recover */ }
+  poll();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,177 @@
+"""Browser smoke test for the simulator page.
+
+    python sim/check_page.py            # needs a live server on 8899
+    python sim/check_page.py 8901
+
+Drives the real page in headless Chromium: boot gate -> shutter -> touch ->
+long-press MENU -> double-tap a row -> drag the slider, and screenshots each
+step. Catches JS errors, dead buttons and canvas that never paints, none of
+which the headless C tests can see.
+"""
+import os
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+def find_chromium():
+    """Locate a Chromium without hard-coding anyone's home directory.
+
+    Order: A7C_CHROME env var, then whatever `playwright install` put in the
+    standard cache (LOCALAPPDATA on Windows, ~/.cache on Linux,
+    ~/Library/Caches on macOS). The bundled revision can differ from the
+    installed playwright package, so we glob instead of assuming a version.
+    """
+    env = os.environ.get("A7C_CHROME", "")
+    if env:
+        return env if Path(env).exists() else ""
+    roots = [
+        os.environ.get("PLAYWRIGHT_BROWSERS_PATH", ""),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright"),
+        str(Path.home() / ".cache" / "ms-playwright"),
+        str(Path.home() / "Library" / "Caches" / "ms-playwright"),
+    ]
+    patterns = [
+        "chromium-*/chrome-win64/chrome.exe",
+        "chromium-*/chrome-linux/chrome",
+        "chromium-*/chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+        "chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe",
+        "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell",
+    ]
+    for root in roots:
+        if not root or not Path(root).is_dir():
+            continue
+        for pat in patterns:
+            hits = sorted(Path(root).glob(pat), reverse=True)
+            if hits:
+                return str(hits[0])
+    return ""
+
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "build"
+PORT = sys.argv[1] if len(sys.argv) > 1 else "8899"
+URL = f"http://127.0.0.1:{PORT}/"
+
+
+def api(path, data=None):
+    import json
+    import urllib.request
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{PORT}{path}",
+        data=json.dumps(data).encode() if data else None,
+        headers={"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=10))
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    errors = []
+    fails = []
+    with sync_playwright() as pw:
+        exe = find_chromium()
+        b = pw.chromium.launch(executable_path=exe or None)
+        pg = b.new_page(viewport={"width": 1500, "height": 1000}, device_scale_factor=1)
+        pg.on("console", lambda m: errors.append(f"console.{m.type}: {m.text}")
+              if m.type == "error" else None)
+        pg.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+
+        # Regression: the server keeps state across page loads. If the overlay
+        # was left open, a fresh page used to inherit "already visible", so the
+        # next long press toggled it CLOSED -- reported as "MENU stopped
+        # working". Opening it on purpose, then loading the page, must fix that.
+        api("/event", {"type": "reset"})
+        api("/event", {"type": "menu", "down": True})
+        time.sleep(2.2)
+        api("/event", {"type": "menu", "down": False})
+        time.sleep(0.3)
+        if api("/scene")["menu"]["visible"] != 1:
+            fails.append("setup: could not leave the overlay open")
+        print(f"left the overlay open on the server (visible=1)")
+
+        pg.goto(URL, wait_until="networkidle")
+        time.sleep(0.8)
+        if api("/scene")["menu"]["visible"] != 0:
+            fails.append("page load did not reset the body to a cold boot")
+        print(f"visible right after page load: {api('/scene')['menu']['visible']} (expect 0)")
+        time.sleep(0.6)
+        pg.screenshot(path=str(OUT / "page-1-boot.png"))
+        boot_visible = pg.locator("#boot").is_visible()
+        print(f"boot overlay visible: {boot_visible}")
+
+        # wait for boot to finish (BOOT_SPEED compresses 37 s into ~3 s)
+        pg.wait_for_selector("#boot.hide", state="attached", timeout=20000)
+        print("boot finished")
+        pg.screenshot(path=str(OUT / "page-2-ready.png"))
+
+        # shutter -> touch -> ready
+        pg.click("#btnShutter"); time.sleep(0.2)
+        pg.click("#btnTouch"); time.sleep(0.4)
+        badge = pg.inner_text("#phaseBadge")
+        print(f"phase after gate: {badge}")
+
+        # long press MENU (real 2 s of server clock)
+        btn = pg.locator("#btnMenu")
+        box = btn.bounding_box()
+        pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        pg.mouse.down()
+        time.sleep(2.4)
+        pg.mouse.up()
+        time.sleep(0.5)
+        vis = pg.inner_text("#s-visible")
+        print(f"visible after long press: {vis}")
+        pg.screenshot(path=str(OUT / "page-3-overlay.png"))
+
+        # double-tap the 3rd row
+        sc = pg.evaluate("fetch('/scene').then(r=>r.json())")
+        rows = sorted({round(n["y"] + n["h"] / 2) for n in sc["nodes"]
+                       if n["k"] == 2 and n["x"] < 40}, key=int)
+        screen = pg.locator("#screen").bounding_box()
+        sx, sy = screen["width"] / 640, screen["height"] / 480
+
+        def tap(x, y):
+            pg.mouse.move(screen["x"] + x * sx, screen["y"] + y * sy)
+            pg.mouse.down(); time.sleep(0.06); pg.mouse.up(); time.sleep(0.06)
+
+        tap(80, 160); tap(80, 160)
+        time.sleep(0.6)
+        print("look:", pg.inner_text("#s-look"), "| packed:", pg.inner_text("#s-packed"))
+        pg.screenshot(path=str(OUT / "page-4-picked.png"))
+
+        # drag the strength slider to the left
+        tap(520, 458)
+        time.sleep(0.3)
+        print("strength:", pg.inner_text("#s-strength"))
+        pg.screenshot(path=str(OUT / "page-5-slider.png"))
+
+        # canvas must actually have pixels (not a black void)
+        painted = pg.evaluate("""() => {
+            const c = document.getElementById('cvUI');
+            const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+            let n = 0;
+            for (let i = 3; i < d.length; i += 4) if (d[i] > 8) n++;
+            return n;
+        }""")
+        print(f"overlay pixels painted: {painted}")
+        print(f"js errors: {len(errors)}")
+        for e in errors[:6]:
+            print("  ", e)
+
+        b.close()
+
+    if painted <= 20000:
+        fails.append(f"overlay canvas not painted ({painted} px)")
+    if "打开" not in vis:
+        fails.append(f"long press did not open the overlay (readout: {vis!r})")
+    if errors:
+        fails.append(f"{len(errors)} js error(s)")
+
+    for f in fails:
+        print(f"[FAIL] {f}")
+    print("\nPAGE", "PASS" if not fails else "FAIL")
+    return 0 if not fails else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

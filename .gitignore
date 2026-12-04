@@ -1,0 +1,34 @@
+# 构建产物
+sim/build/
+*.o
+*.obj
+*.dll
+*.lib
+*.pdb
+*.exp
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# 上传的图片与本机状态
+sim/build/user-plate.png
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 不要把客户素材或私人照片放进来
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.raw
+*.arw
+!assets/**/*.jpg
+!assets/**/*.png
