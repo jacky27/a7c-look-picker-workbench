@@ -83,14 +83,18 @@ def live_view(w=W, h=H):
     mask = mask.filter(ImageFilter.GaussianBlur(3))
     img.paste(table, (0, int(h * 0.60)), mask)
 
-    # blue cloth fold, lower left: cool anchor for the warm fruits
-    cloth = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    dc = ImageDraw.Draw(cloth)
-    dc.polygon([(0, h), (0, h * 0.66), (w * 0.30, h * 0.74), (w * 0.42, h)], fill=(38, 62, 104, 235))
-    dc.polygon([(0, h), (w * 0.16, h * 0.86), (w * 0.30, h)], fill=(52, 82, 132, 220))
-    cloth = cloth.filter(ImageFilter.GaussianBlur(0.7))
-    img.alpha_composite(cloth)
-
+    # No cloth anywhere near the edges.
+    #
+    # There used to be a saturated blue fold in the lower left. The overlay's
+    # list column is ~30% opaque black, so the blue showed through the rows and
+    # read as blue rectangles behind the menu -- it looked like the overlay was
+    # failing to repaint. Moving it to the lower right only moved the problem:
+    # it then sat under the 下一页 key and the page readout.
+    #
+    # The real constraint: the bottom 44 px and the left ~196 px of viewfinder
+    # are covered by translucent chrome. Keep them low-saturation, and put the
+    # colour in the props in the middle instead -- that is what the looks are
+    # being judged on anyway.
     # shadows under the props: soft ellipses, alpha-blended (never a hard box)
     shade = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ds = ImageDraw.Draw(shade)

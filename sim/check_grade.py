@@ -50,6 +50,21 @@ def main():
     check("底图有正常曝光与色彩", all(20 < m < 200 for m in st.mean) and saturation(base) > 8,
           f"mean={[round(m) for m in st.mean]} chroma={saturation(base):.1f}")
 
+    # The overlay's list column and bottom bar are ~30% opaque black. A
+    # saturated base image underneath shows through and reads as coloured
+    # rectangles *behind the menu* -- it looks like the overlay failed to
+    # repaint. This happened twice (a blue cloth in the lower left, then again
+    # when it was moved lower right), so it is asserted now.
+    def cool_patch(box, label):
+        r, gg, b = base.crop(box).split()
+        from PIL import ImageChops as _IC
+        excess = _IC.subtract(b, r).getextrema()[1]
+        check(f"{label} 无强冷色（蓝-红 {excess}）", excess < 45, f"excess={excess}")
+
+    W0, H0 = base.size
+    cool_patch((0, int(H0 * 0.55), int(W0 * 0.31), H0), "左栏（列表列）")
+    cool_patch((0, int(H0 * 0.90), W0, H0), "底栏")
+
     # every look must visibly change the picture, and none may go black
     diffs, sats = {}, {}
     for slot in SLOTS:

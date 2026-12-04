@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 760" width="1160" height="760" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7d8b99"/>
+    </marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ea6a1c"/>
+    </marker>
+  </defs>
+
+  <rect width="1160" height="760" fill="#14181d"/>
+
+  <text x="40" y="46" fill="#e8eef4" font-size="21" font-weight="600">α7C LOOK Picker 主机仿真器 · 链路</text>
+  <text x="40" y="72" fill="#7d8b99" font-size="13">同一份浮层源码，两条编译路径：一条进相机，一条留在电脑上</text>
+
+  <!-- ============ 源码 ============ -->
+  <rect x="40" y="104" width="228" height="120" rx="8" fill="#1c232c" stroke="#2c3743"/>
+  <text x="58" y="130" fill="#8fa0b2" font-size="11" letter-spacing=".5">浮层源码</text>
+  <text x="58" y="156" fill="#e8eef4" font-size="15" font-weight="600">overlay/</text>
+  <text x="58" y="178" fill="#9aa9b8" font-size="12">look_ui.c</text>
+  <text x="58" y="196" fill="#9aa9b8" font-size="12">look_menu.c</text>
+  <text x="58" y="214" fill="#9aa9b8" font-size="12">look_menu.h</text>
+
+  <!-- 分流 -->
+  <path d="M268 164 H 316" stroke="#7d8b99" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+  <path d="M316 164 V 128 H 348" stroke="#7d8b99" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+  <path d="M316 164 V 244 H 348" stroke="#7d8b99" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+
+  <!-- 上：相机路径 -->
+  <rect x="348" y="100" width="212" height="56" rx="7" fill="#1c232c" stroke="#3a4956"/>
+  <text x="364" y="124" fill="#e8eef4" font-size="13" font-weight="600">ARM 交叉编译</text>
+  <text x="364" y="142" fill="#7d8b99" font-size="11">不带 -DA7C_SIM</text>
+
+  <path d="M560 128 H 600" stroke="#7d8b99" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="600" y="100" width="196" height="56" rx="7" fill="#1c232c" stroke="#3a4956"/>
+  <text x="616" y="124" fill="#e8eef4" font-size="13" font-weight="600">a7c-look-ui2.so</text>
+  <text x="616" y="142" fill="#7d8b99" font-size="11">字节与主项目一致</text>
+
+  <path d="M796 128 H 836" stroke="#7d8b99" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="836" y="100" width="288" height="56" rx="7" fill="#20262e" stroke="#4a5563"/>
+  <text x="852" y="124" fill="#c9d6e2" font-size="13" font-weight="600">装进相机</text>
+  <text x="852" y="142" fill="#7d8b99" font-size="11">这一条不归本仓库管</text>
+
+  <!-- 下：桌面路径 -->
+  <rect x="348" y="216" width="212" height="56" rx="7" fill="#1f1a14" stroke="#ea6a1c"/>
+  <text x="364" y="240" fill="#ffd0a6" font-size="13" font-weight="600">zig cc -DA7C_SIM</text>
+  <text x="364" y="258" fill="#b98a5e" font-size="11">只换掉索尼 SDK</text>
+
+  <path d="M560 244 H 600" stroke="#ea6a1c" stroke-width="1.6" marker-end="url(#ao)"/>
+  <rect x="600" y="216" width="196" height="56" rx="7" fill="#1f1a14" stroke="#ea6a1c"/>
+  <text x="616" y="240" fill="#ffd0a6" font-size="13" font-weight="600">a7c_sim.dll</text>
+  <text x="616" y="258" fill="#b98a5e" font-size="11">本机动态库</text>
+
+  <path d="M796 244 H 836" stroke="#ea6a1c" stroke-width="1.6" marker-end="url(#ao)"/>
+  <rect x="836" y="216" width="288" height="56" rx="7" fill="#1f1a14" stroke="#ea6a1c"/>
+  <text x="852" y="240" fill="#ffd0a6" font-size="13" font-weight="600">浏览器里的相机界面</text>
+  <text x="852" y="258" fill="#b98a5e" font-size="11">点得到、看得见、不用碰相机</text>
+
+  <!-- ============ 运行时 ============ -->
+  <line x1="40" y1="316" x2="1120" y2="316" stroke="#242c35" stroke-width="1"/>
+  <text x="40" y="352" fill="#e8eef4" font-size="15" font-weight="600">你点一下之后，发生了什么</text>
+  <text x="300" y="352" fill="#7d8b99" font-size="12">全部在本机内存里完成，不连相机、不联网</text>
+
+  <!-- 六个工序 -->
+  <g font-size="13">
+    <rect x="40" y="380" width="155" height="84" rx="7" fill="#1c232c" stroke="#2c3743"/>
+    <text x="52" y="406" fill="#e8eef4" font-weight="600">你点屏幕</text>
+    <text x="52" y="426" fill="#7d8b99" font-size="11">触摸坐标</text>
+    <text x="52" y="444" fill="#7d8b99" font-size="11">x, y</text>
+
+    <rect x="225" y="380" width="155" height="84" rx="7" fill="#1c232c" stroke="#2c3743"/>
+    <text x="237" y="406" fill="#e8eef4" font-weight="600">POST /event</text>
+    <text x="237" y="426" fill="#7d8b99" font-size="11">本地 HTTP</text>
+    <text x="237" y="444" fill="#7d8b99" font-size="11">127.0.0.1:8899</text>
+
+    <rect x="410" y="380" width="155" height="84" rx="7" fill="#1c232c" stroke="#2c3743"/>
+    <text x="422" y="406" fill="#e8eef4" font-weight="600">替身 SDK</text>
+    <text x="422" y="426" fill="#7d8b99" font-size="11">sim_sony.c</text>
+    <text x="422" y="444" fill="#7d8b99" font-size="11">21 个索尼符号</text>
+
+    <rect x="595" y="380" width="155" height="84" rx="7" fill="#1f1a14" stroke="#ea6a1c"/>
+    <text x="607" y="406" fill="#ffd0a6" font-weight="600">look_ui.c</text>
+    <text x="607" y="426" fill="#b98a5e" font-size="11">真代码：命中判定</text>
+    <text x="607" y="444" fill="#b98a5e" font-size="11">版式、状态机</text>
+
+    <rect x="780" y="380" width="155" height="84" rx="7" fill="#1c232c" stroke="#2c3743"/>
+    <text x="792" y="406" fill="#e8eef4" font-weight="600">场景 JSON</text>
+    <text x="792" y="426" fill="#7d8b99" font-size="11">每个控件的</text>
+    <text x="792" y="444" fill="#7d8b99" font-size="11">位置/颜色/文字</text>
+
+    <rect x="965" y="380" width="155" height="84" rx="7" fill="#1c232c" stroke="#2c3743"/>
+    <text x="977" y="406" fill="#e8eef4" font-weight="600">canvas 画面</text>
+    <text x="977" y="426" fill="#7d8b99" font-size="11">相机外框</text>
+    <text x="977" y="444" fill="#7d8b99" font-size="11">取景 + 浮层</text>
+  </g>
+
+  <!-- 箭头 -->
+  <g stroke="#7d8b99" stroke-width="1.6" marker-end="url(#a)" fill="none">
+    <path d="M195 422 H 217"/>
+    <path d="M380 422 H 402"/>
+    <path d="M565 422 H 587"/>
+    <path d="M750 422 H 772"/>
+    <path d="M935 422 H 957"/>
+  </g>
+
+  <!-- 内核通道：只记录 -->
+  <path d="M672 464 V 508 H 518" stroke="#4a5563" stroke-width="1.4" stroke-dasharray="5 4" fill="none" marker-end="url(#a)"/>
+  <rect x="300" y="484" width="212" height="48" rx="6" fill="#181d23" stroke="#3a4956" stroke-dasharray="5 4"/>
+  <text x="314" y="505" fill="#9aa9b8" font-size="12">write(0x7E5D, …)</text>
+  <text x="314" y="522" fill="#6d7b89" font-size="11">只记录，不执行</text>
+  <text x="248" y="514" fill="#6d7b89" font-size="11" text-anchor="end">虚线 = 不真的下发</text>
+  <text x="1120" y="514" fill="#4a5563" font-size="11" text-anchor="end">.text / .rodata / .data 与主项目逐字节相同</text>
+
+  <!-- ============ 底部：能看什么 ============ -->
+  <line x1="40" y1="576" x2="1120" y2="576" stroke="#242c35" stroke-width="1"/>
+  <text x="40" y="612" fill="#e8eef4" font-size="15" font-weight="600">所以你能在电脑上做什么</text>
+
+  <g font-size="12.5">
+    <text x="40" y="646" fill="#9aa9b8">· 点列表换 look、翻页、拖强度 —— 玩的是真机的判定逻辑，不是重画的网页</text>
+    <text x="40" y="674" fill="#9aa9b8">· 加载自己的照片，18 档全部按你的图重新出图</text>
+    <text x="40" y="702" fill="#9aa9b8">· 丢一个 .cube 进去，那一档就用真的 3D LUT</text>
+    <text x="600" y="646" fill="#9aa9b8">· 模拟「插着 USB」：点选生效但画面冻结 —— 真机的 service mode 行为</text>
+    <text x="600" y="674" fill="#9aa9b8">· 跑 7 套自检，版式/时序/成像/字节一致性都能断言</text>
+    <text x="600" y="702" fill="#ea6a1c">· 看不见的：颜色准不准、内核收不收、真机好不好按</text>
+  </g>
+</svg>

@@ -6,46 +6,70 @@
 > 写的浮层代码，功劳是他的；这里只负责给它换一个能在电脑上跑的环境。
 
 <p align="center">
-  <img src="assets/screenshots/02-look-picked.png" width="620" alt="浮层：左栏 LOOK 列表、右上离开键、底栏强弱滑块">
+  <img src="assets/screenshots/10-app.png" width="820" alt="仿真器界面：左边是相机屏幕，右边是操作台">
 </p>
 
-## 为什么有这个东西
+## 这是什么
 
-[a7c-look-picker](https://github.com/harrisonzhenghanyu-web/a7c-look-picker) 给索尼 α7C（FW 2.00）
-加了一层原生浮层：长按 MENU 唤出，点一行换 look，18 档，不碰固件文件。**那是产品。**
+一个**在电脑上点 α7C 机内浮层**的工具。
 
-麻烦在验证它。改一行版式，原本要：
+不用插相机、不用装机、不用拔电池，浏览器里点开就能试：
+换 look、翻页、拖强度、看版式、跑回归。
 
-```
-改代码 → ARM 交叉编译 → 传文件 → 装钩子 → 拔电池 → 开机
-      → 半按快门 → 轻触点火 → 长按 MENU → 拍一张 → 传回 → 看
-```
+界面左边是相机屏幕（连相机外框和扫描线都画了），右边是操作台。
 
-**一轮十几分钟，其中十四分钟在等。** 这里把它变成十秒：
+## 一条链路看明白
 
-```
-改代码 → python tools/sync_overlay.py → python sim/build.py --force → 刷新页面
-```
+<p align="center">
+  <img src="assets/pipeline.svg" width="940" alt="链路图：同一份源码，一条进相机，一条留在电脑上">
+</p>
 
-## 它凭什么跑的是真代码
+**同一份浮层源码，两条编译路径。** 上面那条进相机，下面那条留在电脑上。
 
-浮层要调索尼 SDK 和内核模块，电脑上都没有。所以 `sim/sim_sony.c` 提供替身：
-21 个 SDK 符号按真行为实现，`write(0x7E5D,…)` 变成只记录、不执行。
+关键在下面那条：`sim/sim_sony.c` 把 21 个索尼 SDK 符号和 `write(0x7E5D,…)`
+内核通道换成替身，于是 `look_ui.c` 编出来照常跑 —— **浮层不知道自己不在相机上。**
 
-同一份 `look_ui.c`：
+所以你在页面上点到的版式、命中判定、交互时序，都是真机的。
 
-- 带 `-DA7C_SIM` → 编成电脑上的 DLL，**浮层不知道自己不在相机上**
-- 不带这个宏 → 编成相机上的 `.so`，**字节与主项目完全一致**
+## 能干什么
 
-第二条不是修辞，是可验的：
+| 能力 | 说明 |
+|---|---|
+| **点真的** | 单击选 look、翻页、拖强度、按 `原色` / `离开` —— 走的是 C 侧真逻辑 |
+| **看真的** | 布局不是前端重画的：C 代码把每个控件的位置/颜色/文字吐成 JSON，前端照着画 |
+| **换自己的图** | 加载任意 JPG/PNG，18 档全部按你的照片重新出图 |
+| **用真 LUT** | `.cube` 按槽号丢进 `lut/`，那一档就用真正的 3D LUT（三线性插值） |
+| **模拟插 USB** | 点选生效但画面冻结 —— 复现真机 service mode 的行为 |
+| **跑回归** | 7 套自检，版式/时序/成像/字节一致性都能断言 |
 
-```
-$ python tools/check_ship_parity.py
-[OK   ] look_ui.c       6410 B shipped bytes identical
-[OK   ] look_menu.c     1004 B shipped bytes identical
-```
+### 界面分三块
 
-比对 `.text` + `.rodata` + `.data`。在这里偷改一个颜色值，它会直接指到那个字节。
+<p align="center">
+  <img src="assets/screenshots/14-no-look.png" width="820" alt="界面分三块：左边相机屏幕、右上操作、右下状态">
+</p>
+
+| 区域 | 是什么 |
+|---|---|
+| **左边** | 相机屏幕。浮层、取景、底栏强度条都在这里，看得见也点得动 |
+| **右上「操作」** | 四个键：`半按快门` → `轻触屏幕` → `长按 MENU`，以及 `重启`。下面是操作顺序清单，做完一项就打个勾 |
+| **右下** | 取景图片（换成自己的照片）、当前 look 的状态（槽位/强度/下发次数/打包字） |
+
+上面这张是**刚打开、还没选 look** 的样子。底部那条橙色提示不是报错，是在解释：
+槽位是 0 的时候，滑块下发的是"槽位 0 + 强度"，本来就没有可调的东西。
+**先点左边列表里的一行，再拖滑块。**
+
+### 几种状态
+
+<table>
+<tr>
+<td width="50%"><img src="assets/screenshots/11-picked.png" alt="选中 Velvia，左栏橙条标记当前档"><br><sub>选中一档：橙条标记当前，底栏显示强度</sub></td>
+<td width="50%"><img src="assets/screenshots/12-lastpage.png" alt="末页只有 3 档，未用的行收成 0×0"><br><sub>末页只有 3 档，未用的行直接收起</sub></td>
+</tr>
+<tr>
+<td><img src="assets/screenshots/13-usb.png" alt="插着 USB 时画面冻结并显示 SERVICE MODE"><br><sub>勾上「USB 连着相机」：点选照常下发，画面冻结</sub></td>
+<td><img src="assets/screenshots/04-strength.png" alt="同一张图在强度 1/5/10 下的差别"><br><sub>强度 1 / 5 / 10：25% → 58% → 100% 混合</sub></td>
+</tr>
+</table>
 
 ## 跑起来
 
@@ -67,17 +91,11 @@ Windows 双击 `run_sim.cmd` 也行，它会自己检查依赖。
 
 后两条是固件行为，不是插件的毛病。页面右侧有提示条告诉你现在该点哪儿。
 
-### 换成自己的图 / 用真 LUT
-
-- 右侧「取景图片」→ **＋ 加载自己的图片**，任意 JPG/PNG
-- 想要真颜色：`.cube` 按槽号丢进 `lut/`（如 `lut/13.cube` = Velvia），
-  再 `POST /lut/reload`。有文件的档位会显示「真 .cube 3D LUT」
-
 ## 三个必须知道的坑
 
 | 坑 | 说明 |
 |---|---|
-| **颜色是近似** | `grade.py` 的 18 套色阶按名字手调，方向对、数值不精确。要准就自己给 `.cube` |
+| **颜色是近似** | 18 套色阶按名字手调，方向对、数值不精确。要准就自己给 `.cube` |
 | **不能装进相机** | 这里没有 `.ko`、没有 payload、没有注入器。拿它刷机不会有任何效果 |
 | **插着 USB 看不到变化** | service mode 挂起了取景。点选生效、画面不刷新，**拔线**才看得到 |
 
@@ -93,7 +111,15 @@ python tools/check_ui_layout.py    # 布局常量
 python tools/check_ship_parity.py  # 出货字节一致性
 ```
 
-全绿再提交。
+最后一条值得单独说：它用 ARM 工具链分别编译 `overlay/` 和主项目 `src/`，
+比对 `.text` + `.rodata` + `.data`：
+
+```
+[OK   ] look_ui.c       6410 B shipped bytes identical
+[OK   ] look_menu.c     1004 B shipped bytes identical
+```
+
+**这是"跑真代码"这句话的凭证。** 在这里偷改一个颜色值，它会直接指到那个字节。
 
 ## 会写代码的话
 
