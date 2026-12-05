@@ -513,6 +513,9 @@ def scene_payload():
     sc["history"] = _history[-8:]
     sc["clock"] = _sim.t
     sc["model"] = "A7C LOOK Picker v3 (host sim)"
+    # Which OS process is serving. "我的窗口不见了"和"这个页面是谁在背后跑"
+    # 是同一类问题，而 netstat 只能给个 PID，给不了别的。
+    sc["pid"] = os.getpid()
     sc["look_name"] = grade_mod.describe(sc["slot"] if sc["slot"] > 0 else 0)
     sc["root"] = str(HERE.parent)          # which checkout is serving this
     # Which DLL is actually loaded. Without it a rebuild that silently did not
@@ -790,28 +793,48 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, json.dumps({"error": str(exc)}), "application/json; charset=utf-8")
 
 
-def _already_serving(port, timeout=1.0):
-    """(is_simulator, root_of_that_instance) for whatever answers on this port.
+def _probe(port, timeout=1.0):
+    """What is answering on this port, as a dict. Never raises.
+
+    {"sim": bool, "root", "dll_sha", "stale", "pid", "started"}
 
     The root matters: two checkouts of this repo can both be pointed at one
-    second one used to bind-fail and exit "already running", so every request
-    silently went to the *other* copy -- with a different lut/ directory. That
-    is a very confusing hour. So report which tree is actually serving.
+    port, and a second one used to bind-fail and exit "already running", so
+    every request silently went to the *other* copy -- with a different lut/
+    directory. That is a very confusing hour. So report which tree is serving.
+
+    The dll_sha is what makes "do I need to replace it" answerable at all:
+    a running instance holds the DLL it loaded, so an unchanged file means
+    the new process has nothing to add and should get out of the way instead
+    of killing a perfectly good server.
     """
     import json as _json
     import urllib.request
 
+    info = {"sim": False, "root": "", "dll_sha": "", "stale": False,
+            "pid": 0, "started": 0.0}
     try:
         with urllib.request.urlopen(f"http://{HOST}:{port}/scene", timeout=timeout) as r:
             body = r.read(65536)
         if b'"menu"' not in body:
-            return False, ""
-        try:
-            return True, _json.loads(body).get("root", "")
-        except Exception:
-            return True, ""
+            return info
+        sc = _json.loads(body)
     except Exception:
-        return False, ""
+        return info
+    info["sim"] = True
+    info["root"] = sc.get("root", "")
+    info["dll_sha"] = (sc.get("dll") or {}).get("sha256_8", "")
+    info["stale"] = bool((sc.get("build") or {}).get("stale"))
+    info["pid"] = int(sc.get("pid") or 0)
+    info["started"] = float(sc.get("started") or 0)
+    return info
+
+
+def _already_serving(port, timeout=1.0):
+    """(is_simulator, root_of_that_instance) -- kept for the call sites that
+    only need those two. Use _probe() when the DLL matters."""
+    info = _probe(port, timeout)
+    return info["sim"], info["root"]
 
 
 def _run_text(cmd, timeout=5):
@@ -950,8 +973,35 @@ def _open_browser(url):
 
 
 def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    # 第一个不是 flag 的参数才是端口：`server.py --restart` 也得能用，
+    # 而 `int("--restart")` 会直接炸在启动的第一步。
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    port = int(args[0]) if args else PORT
     url = f"http://{HOST}:{port}/"
+
+    # 停掉正在跑的实例，不用去 netstat 里翻 PID。
+    # 走的是和接管同一条优雅退出路径（exit 0），所以不会在日志里伪装成崩溃。
+    if "--stop" in sys.argv:
+        info = _probe(port)
+        if not info["sim"]:
+            print(f"nothing is serving {url}")
+            return 0
+        if not _ask_to_quit(port):
+            print(f"pid {info['pid']} did not step aside; "
+                  f"stop it manually or try --restart next time")
+            return 2
+        print(f"stopped pid {info['pid']} on {url}")
+        return 0
+
+    if "--status" in sys.argv:
+        info = _probe(port)
+        if not info["sim"]:
+            print(f"{url} -> nothing")
+            return 1
+        print(f"{url} -> pid {info['pid']}, dll {info['dll_sha'] or '?'}"
+              f"{'  (STALE: rebuild needed)' if info['stale'] else ''}")
+        print(f"  root {info['root']}")
+        return 0
 
     # 进程的几条死法在这份日志里各有指纹，混不起来：
     #
@@ -965,19 +1015,46 @@ def main():
     _log("INFO", f"=== start on {HOST}:{port}  pid {os.getpid()} ===")
     atexit.register(lambda: _log("INFO", "process exit (normal path reached)"))
 
-    # A previous instance on this port is taken over rather than reused: it
-    # still has the OLD DLL mapped, so reusing it means every rebuild silently
-    # does nothing. _evict() handles both cases -- same checkout gets replaced,
-    # a different checkout is left alone and we refuse to start.
-    running, root = _already_serving(port)
-    if running and root and Path(root) != HERE.parent:
-        _log("WARN", f"refused: port {port} serves another checkout ({root})")
+    # 只有一个实例，但"第二个怎么处理"分成两种情况 —— 这里以前一律接管，
+    # 于是双击第二次就眼看着第一个窗口消失，像崩溃。
+    #
+    #   DLL 一样  -> 新进程什么都不多，接管只会白白弄死一个好好的服务器。
+    #                **复用**：把浏览器指给已经在跑的那个，自己退出（exit 3）。
+    #   DLL 不同  -> 只有这一种情况值得接管：旧进程手里是旧映像，不换就永远
+    #                看不到新代码。这时才 evict。
+    #
+    # `--restart` 强制走接管那一条，给"我就是想从头来"留门。
+    # 不同 checkout 仍然拒绝：那是别人的树，杀掉它比报错更糟。
+    restart = "--restart" in sys.argv
+    info = _probe(port)
+    if info["sim"] and info["root"] and Path(info["root"]) != HERE.parent:
+        _log("WARN", f"refused: port {port} serves another checkout ({info['root']})")
         print(f"simulator already running on {port}, but it serves a DIFFERENT checkout:")
-        print(f"  it   = {root}")
+        print(f"  it   = {info['root']}")
         print(f"  this = {HERE.parent}")
         print("  Requests would hit THAT tree. Use another port:")
         print(f"    python sim/server.py {port + 1}")
         return 2
+
+    if info["sim"]:
+        mine = _dll_digest(DLL)
+        same = info["dll_sha"] and mine and info["dll_sha"] == mine
+        if same and not restart:
+            # 同版本复用。注意这里**不**发 shutdown，也不杀进程。
+            _log("INFO", f"reuse: pid {info['pid']} already serves this exact build "
+                         f"({mine}); no restart needed")
+            print(f"already running on {url}  (pid {info['pid']}) with this exact build --")
+            print("opening that one instead of replacing it.")
+            print("  force a fresh start with:  python sim/server.py "
+                  f"{port} --restart")
+            if "--open" in sys.argv:
+                _open_browser(url)       # 复用时要开，否则"什么都没发生"
+            return 3
+
+        why = "stale build" if info["stale"] else (
+            "forced" if restart else
+            f"loaded DLL {info['dll_sha'] or '?'} != on-disk {mine or '?'}")
+        _log("INFO", f"takeover: pid {info['pid']} must go ({why})")
 
     if not _evict(port):
         _log("ERROR", f"could not take port {port}; giving up")

@@ -55,6 +55,17 @@ if not exist "sim\build\a7c_sim.dll" (
 echo.
 
 python sim\server.py 8900 --open
+rem Exit code 3 means "another instance is already serving this exact build,
+rem so this one reused it and opened the page". That is a normal outcome, not a
+rem failure -- say so, because a window that closes by itself reads as a crash.
+if errorlevel 3 if not errorlevel 4 (
+  echo.
+  echo Already running with this build - the page you just opened IS that instance.
+  echo Close this window whenever you like.
+  echo.
+  timeout /t 20 >nul
+  exit /b 0
+)
 if errorlevel 1 (
   echo.
   echo Server exited with an error - see the messages above.
