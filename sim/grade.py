@@ -117,6 +117,13 @@ def adjust(img, adj):
     if not adj or not any(adj):
         return img
     contrast, sat, hi, sh, fade = (list(adj) + [0] * 5)[:5]
+    # 阴影取反，镜像 look_ui.c 打包处那一次取反（v3.49）。
+    #
+    # 这里拿到的 adj 是**UI 值**，而 _tone_lut 的 shadow 参数是**内核语义**
+    # （正值提亮暗部）。真机上 UI 值会先被取反再交给内核，所以仿真器必须在
+    # 同一处做同样的翻转，否则仿真器显示的效果与真机正好相反 —— 那就失去
+    # 了验证价值，而且会误导下一个改这块的人。
+    sh = -sh
     out = img.convert("RGB")
     if sat:
         out = ImageEnhance.Color(out).enhance(max(0.0, 1.0 + sat * 0.055))

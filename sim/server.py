@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from simlib import Sim  # noqa: E402
+from simlib import Sim, DLL  # noqa: E402
 import grade as grade_mod  # noqa: E402
 
 # 8900, not 8899: this repo was split out of the main project, whose own
@@ -93,6 +93,14 @@ def _dll_digest(path):
         return ""
 
 
+def _stamp(mtime):
+    """Local HH:MM:SS for an mtime, or '?' when there is none."""
+    try:
+        return time.strftime("%H:%M:%S", time.localtime(mtime))
+    except (TypeError, ValueError, OSError):
+        return "?"
+
+
 def _encode(img, fmt):
     buf = io.BytesIO()
     if fmt == "png":
@@ -131,7 +139,8 @@ def plate(slot, fmt="jpg", adj=None):
     If sim/lut/<slot>.cube exists the look is the REAL 3D LUT applied with
     trilinear interpolation; otherwise it falls back to the hand-tuned
     approximation in grade.py. The base is the user's uploaded photo when there
-    is one, otherwise the built-in still life. Slot 0 is the untouched frame.
+    is one, otherwise the current built-in plate (sim/plates/, three real
+    photographs, cycled from the page). Slot 0 is the untouched frame.
 
     `adj` is the five imaging fields from 微调 mode. They are part of the cache
     key rather than a separate layer, because a cached neutral plate cannot be
@@ -267,6 +276,22 @@ def load_user_plate(data_url, name=""):
 
 _residual = 0.0
 
+# Set while the page is hidden. A hidden tab stops polling, and advance() works
+# from real elapsed time, so without this the first request back fast-forwards
+# the state machine through the whole gap (up to 600 ticks) and lands in the
+# middle of whatever gesture was in flight. Freezing keeps "hold MENU for 2 s"
+# meaning 2 s of *clock*, not 2 s of wall time that happened to include a nap.
+_paused = [False]
+
+
+def set_paused(on):
+    """Freeze or resume the virtual clock. Resuming restarts the real-time
+    baseline, so no part of the away time is ever replayed."""
+    global _last_real, _residual
+    _paused[0] = bool(on)
+    _last_real = time.monotonic()
+    _residual = 0.0
+
 
 def advance():
     """Advance the virtual clock by however long real time has passed.
@@ -276,6 +301,12 @@ def advance():
     """
     global _last_real, _residual
     now = time.monotonic()
+    if _paused[0]:
+        # Keep the baseline moving so the away time never accumulates into a
+        # catch-up burst on the first request after resuming.
+        _last_real = now
+        _residual = 0.0
+        return 0.0
     delta = (now - _last_real) * 1000.0 + _residual
     _last_real = now
     steps = int(delta // TICK_MS)
@@ -283,6 +314,49 @@ def advance():
     for _ in range(min(steps, 600)):
         _sim.run(TICK_MS, step=TICK_MS)
     return delta
+
+
+_build_cache = [0.0, None]
+
+
+def build_status(force=False):
+    """Is the loaded DLL older than the code it was built from?
+
+    "I edited the project, restarted, and nothing changed" has one dominant
+    cause: the DLL is stale, because the edit never triggered a rebuild. That is
+    invisible from the page -- the server happily serves the previous build and
+    every change looks like a no-op. So say it out loud, here and in the
+    startup banner, instead of leaving the user to guess.
+
+    Inputs are the .c files *and* every header in the include dirs: a
+    header-only edit (look_menu.h) used to be missed entirely, because
+    build.py compared against the .c list alone.
+
+    Throttled to 2 s: the page polls /scene every 90 ms and this walks the
+    source directory.
+    """
+    now = time.monotonic()
+    if not force and _build_cache[1] is not None and now - _build_cache[0] < 2.0:
+        return _build_cache[1]
+    status = {"origin": None, "newest": None, "newest_mtime": 0.0,
+              "dll_mtime": DLL.stat().st_mtime if DLL.exists() else 0.0,
+              "stale": False}
+    try:
+        import build as build_mod
+        picked = build_mod.pick_sources()
+        if picked:
+            status["origin"] = picked[2]
+            newest = build_mod.newest_input(picked)
+            if newest:
+                status["newest"] = newest[0].name
+                status["newest_mtime"] = newest[1]
+                status["stale"] = status["dll_mtime"] < newest[1]
+    except Exception:                                  # noqa: BLE001
+        # Never let a freshness probe take the server down. A missing zig, an
+        # unreadable tree -- all of it only means "cannot tell".
+        pass
+    _build_cache[0], _build_cache[1] = now, status
+    return status
 
 
 def scene_payload():
@@ -296,12 +370,13 @@ def scene_payload():
     sc["root"] = str(HERE.parent)          # which checkout is serving this
     # Which DLL is actually loaded. Without it a rebuild that silently did not
     # take looks identical to one that did, and you debug the wrong code.
-    dll = HERE / "build" / "a7c_sim.dll"
+    dll = DLL
     sc["dll"] = {
         "mtime": dll.stat().st_mtime if dll.exists() else 0,
         "size": dll.stat().st_size if dll.exists() else 0,
         "sha256_8": _dll_digest(dll),
     }
+    sc["build"] = build_status()
     sc["started"] = _STARTED
     sc["lut"] = {
         "mode": "cube" if sc["slot"] > 0 and cube_for(sc["slot"]) else "approx",
@@ -312,6 +387,11 @@ def scene_payload():
         "user": bool(render.USER_PLATE),
         "name": render.USER_PLATE_NAME,
         "stamp": _plate_stamp[0],
+        # Which built-in photograph is on screen. The page needs all three so
+        # the badge can read "2/3" without a second request.
+        "index": render.plate_index(),
+        "count": render.plate_count(),
+        "builtin": render.current_plate()[1],
     }
     return sc
 
@@ -332,11 +412,16 @@ def handle_event(ev):
         state = {"down": 5, "up": 6, "move": 5}[kind]
         _sim.touch(state, ev.get("x", 0), ev.get("y", 0))
         _sim.run(TICK_MS, step=TICK_MS)
+    elif kind == "pause":
+        set_paused(bool(ev.get("on")))
     elif kind == "reset":
         _sim.reset()
         _history.clear()
         globals()["_last_real"] = time.monotonic()
         globals()["_residual"] = 0.0
+        # A reset is the "start over" button, so it also has to un-stick a clock
+        # left paused by a resume POST that never arrived.
+        _paused[0] = False
     else:
         raise ValueError(f"unknown event {kind}")
     sc = _sim.scene()
@@ -349,17 +434,54 @@ def handle_event(ev):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    # A peer that hangs up is not a fault, and both directions of the socket
+    # can raise it. HTTP/1.1 keep-alive means handle() loops back to read the
+    # *next* request line, so a tab closed after a response still aborts on
+    # readline(); _send covers the write side. Anything socketserver does not
+    # see is printed as "Exception occurred during processing of request" with
+    # a full traceback, which buries the faults worth reading.
+    _GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+    def handle(self):
+        try:
+            super().handle()
+        except self._GONE:
+            pass
+
+    def finish(self):
+        try:
+            super().finish()
+        except self._GONE:
+            pass
+
     def log_message(self, fmt, *args):   # keep the console readable
         pass
 
     def _send(self, code, body, ctype):
+        """Write a response; return False when the peer is already gone.
+
+        A browser that closes its tab mid-request (or a check script that has
+        all it needs) leaves the socket dead before the write lands. Windows
+        reports that as ConnectionAbortedError 10053 / ConnectionResetError
+        10054. The request itself was served, so there is nothing to report --
+        but an escaping exception makes socketserver print a two-frame
+        traceback, and do_POST then tries to send a 400 over the same dead
+        socket and prints a second one. Real faults drown in that.
+
+        Only connection-level errors are swallowed; anything else still
+        propagates, because a failure to build the body is a real bug.
+        """
         data = body.encode("utf-8") if isinstance(body, str) else body
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return False
+        return True
 
     def do_GET(self):
         path = urlparse(self.path).path
@@ -433,6 +555,39 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True, "stamp": _plate_stamp[0]}),
                        "application/json; charset=utf-8")
             return
+        if path == "/plate/next":
+            # Advance to the next built-in photo. One click per request, so the
+            # caller cannot skip one by accident on a double click.
+            import render
+            with _lock:
+                render.cycle_plate()
+                _plate_stamp[0] += 1
+                with _plates_lock:
+                    _plates.clear()
+            prefetch_plates()
+            with _lock:
+                body = json.dumps(scene_payload())
+            self._send(200, body, "application/json; charset=utf-8")
+            return
+        if path == "/kernel/catalog":
+            # Pretend the boot loader did (or did not) run.
+            #
+            # On the body `catalog_count` is filled by zvc_all_sel1.elf at boot,
+            # and FD_APPLY refuses every slot above it. Setting it to 0 here is
+            # how the most misleading field failure -- panel responds, picture
+            # never changes -- becomes reproducible without a camera.
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                want = int(json.loads(self.rfile.read(n) or b"{}").get("count", 18))
+            except Exception as exc:
+                self._send(400, json.dumps({"error": str(exc)}),
+                           "application/json; charset=utf-8")
+                return
+            with _lock:
+                _sim._d.sim_set_catalog_count(want)
+                body = json.dumps(scene_payload())
+            self._send(200, body, "application/json; charset=utf-8")
+            return
         if path != "/event":
             self._send(404, "not found", "text/plain; charset=utf-8")
             return
@@ -440,7 +595,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             ev = json.loads(self.rfile.read(n) or b"{}")
             with _lock:
-                advance()
+                # A pause/resume must not be preceded by advance(): resuming
+                # would then replay the whole away time as ticks before the
+                # flag that is supposed to stop it gets cleared.
+                if ev.get("type") != "pause":
+                    advance()
                 handle_event(ev)
                 body = json.dumps(scene_payload())
             self._send(200, body, "application/json; charset=utf-8")
@@ -628,6 +787,22 @@ def main():
         return 2
 
     print(f"A7C host simulator: {url}   (Ctrl+C to stop)")
+    st = build_status(force=True)
+    if DLL.exists():
+        print(f"  dll    : {DLL.name}  {DLL.stat().st_size} B  "
+              f"sha {_dll_digest(DLL)}  {_stamp(DLL.stat().st_mtime)}")
+    if st["origin"]:
+        print(f"  source : {st['origin']}")
+    if st["newest"]:
+        print(f"  newest : {st['newest']}  {_stamp(st['newest_mtime'])}")
+    if st["stale"]:
+        print("")
+        print("  !! STALE -- the source is newer than the DLL that is loaded.")
+        print("     Everything you see from here runs the PREVIOUS build, so an")
+        print("     edit that 'did nothing' probably never got compiled.")
+        print("     Stop this server, then:  python sim/build.py")
+        print("")
+    sys.stdout.flush()      # a piped stdout is block-buffered; the banner is the point
     if "--open" in sys.argv:
         _open_browser(url)
     try:

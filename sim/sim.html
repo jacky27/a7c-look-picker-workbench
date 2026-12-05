@@ -18,8 +18,21 @@
          align-items:baseline;flex-wrap:wrap}
   header h1{font-size:14px;margin:0;font-weight:600;letter-spacing:.02em}
   header .tag{font-size:12px;color:var(--muted)}
-  main{display:flex;gap:22px;padding:20px 22px 30px;align-items:flex-start;
-       justify-content:center;flex-wrap:wrap;flex:1}
+  /* Left-right layout. This used to be flex-wrap:wrap, so on a window narrower
+     than ~1290px the side panel dropped under the camera and you had to scroll
+     to reach the buttons. Now the row never wraps: the screen gives up pixels
+     instead, down to a floor, and only very narrow windows fall back to
+     stacking (see the media query at the bottom of this block).
+
+     align-items:stretch, not flex-start: the two columns have to end on one
+     line. They did not -- measured 26 px apart at 1280x720 and 276 px at
+     1920x1080, because the camera scales with the viewport while the panel was
+     a fixed stack of cards. main deliberately does NOT take flex:1 any more:
+     with stretch it would hand the columns the whole viewport height and the
+     panel would grow empty boxes on a tall screen. main is content-height, so
+     the taller column is the measuring stick. */
+  main{display:flex;gap:22px;padding:20px 22px 30px;align-items:stretch;
+       justify-content:center;flex-wrap:nowrap}
 
   /* ---- camera body ---- */
   .body{position:relative;border-radius:22px;padding:18px 26px 22px;
@@ -28,14 +41,51 @@
         border:1px solid #2b3138}
   .body .brand{position:absolute;top:7px;left:26px;font-size:10px;letter-spacing:.34em;
         color:#5d666f;font-weight:600}
-  .body .model{position:absolute;top:6px;right:26px;font-size:10px;letter-spacing:.18em;
+  /* right:112px, measured. The plate button is 77 px wide at right:26, so its
+     left edge lands 103 px from the border; 112 leaves a 9 px gap and the two
+     never collide at any window width (both are absolutely positioned against
+     the same body, so this is a fixed relationship, not a fluid one). */
+  .body .model{position:absolute;top:6px;right:112px;font-size:10px;letter-spacing:.18em;
         color:#4d555d}
+  /* Plate switch, on the camera body rather than on the screen.
+   *
+   * The screen is a live touch surface: every click there is forwarded to the
+   * overlay as a tap, so putting "next photo" on the picture would either
+   * swallow a look selection or fire both. The body has room, is always
+   * clickable whatever the overlay is doing, and reads like a camera control.
+   *
+   * Sits at the top-RIGHT corner with the model text pushed left of it -- the
+   * body's own padding means a 26 px inset lines up with the bezel edge. */
+  .body .platebtn{position:absolute;top:5px;right:26px;display:inline-flex;align-items:center;
+        gap:4px;padding:2px 8px;font:10.5px/1.5 inherit;letter-spacing:.04em;
+        color:#8b949e;background:#1d2329;border:1px solid #2f3741;border-radius:999px;
+        cursor:pointer;transition:border-color .12s,color .12s,background .12s;
+        z-index:2}
+  .body .platebtn:hover{color:#eef2f6;border-color:#4a566a;background:#252d36}
+  .body .platebtn b{color:var(--accent);font-variant-numeric:tabular-nums;font-weight:700}
   .body .grip{position:absolute;right:8px;top:26%;width:10px;height:52%;border-radius:6px;
         background:repeating-linear-gradient(#22282e,#22282e 3px,#1a1f24 3px,#1a1f24 6px)}
   .bezel{border-radius:12px;padding:10px;background:linear-gradient(#0a0b0d,#050607);
         box-shadow:inset 0 0 0 1px #2a3037, inset 0 3px 12px #000}
 
-  .screen{position:relative;width:840px;height:630px;border-radius:6px;overflow:hidden;
+  /* The 840x630 box is the native camera screen, not a design choice: keep the
+     4:3 ratio and shrink it to fit. --avail-w subtracts everything that is not
+     screen in the row (main padding 44 + gap 22 + aside 330 + body padding 52 +
+     bezel 20 + borders 2); --avail-h does the same vertically (header + main
+     padding + body padding + bezel). pos() maps through getBoundingClientRect,
+     so a scaled screen still reports correct 640x480 coordinates.
+
+     --avail-h also reserves the debug row that now sits under the camera
+     (~190 px + the 14 px gap). Without that reservation the readouts you watch
+     while tapping start below the fold on every 16:10 laptop, which is the
+     thing the move was meant to fix. The 320 px floor still wins on short
+     windows, where scrolling is the honest answer. */
+  .screen{position:relative;
+          --avail-w:calc(100vw - 470px);
+          --avail-h:calc((100vh - 340px) * 4 / 3);
+          width:max(320px, min(840px, var(--avail-w), var(--avail-h)));
+          aspect-ratio:4/3;height:auto;
+          border-radius:6px;overflow:hidden;
           background:#000;cursor:crosshair;touch-action:none}
   .screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 
@@ -59,10 +109,45 @@
   .boot .hint{font-size:11.5px;color:#5f6973;max-width:430px;text-align:center;line-height:1.7}
 
   /* ---- side panel ---- */
-  aside{width:330px;min-width:300px;display:flex;flex-direction:column;gap:12px}
+  /* One card, not two. Two cards cannot both look right when the column has to
+     absorb up to ~276 px of slack on a big screen: whichever one is stretched
+     turns into a box with a hole in it. A single surface reads as one
+     instrument -- controls at the top, live readouts pinned to the bottom --
+     and the slack becomes the space between those two groups. */
+  aside{flex:0 0 330px;width:330px;display:flex;flex-direction:column;gap:12px}
+  aside > .card{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
+  .sect{display:flex;flex-direction:column;min-width:0}
+  /* The divider sits on the readout group, so it rides down with it. */
+  .sect + .sect{margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
+  /* Left column: the camera, and the two readouts you watch while poking it.
+     They used to sit at the bottom of the side panel, which made that panel
+     ~1090 px tall -- so the two cards that actually move when you tap were
+     always below the fold, and you had to scroll to see a slot change. Under
+     the camera they read as one instrument, and the panel is back to three
+     cards of controls. */
+  .col{display:flex;flex-direction:column;gap:14px;min-width:0}
+  /* stretch, not start: the two cards are one row, so a short log must not
+     leave the pair looking like two unrelated boxes. */
+  .dbg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;
+       align-items:stretch}
+  .dbg .card{min-width:0;display:flex;flex-direction:column}
+  .dbg .log{flex:1 1 auto;min-height:0}
+  /* Two columns need ~450 px. Above 860 px the camera column is at least
+     465 px wide, so two columns always fit there; below 860 px the whole row
+     stacks (see the media query at the bottom) and the column gets the full
+     width, so two columns are fine until ~620 px. */
+  @media (max-width:620px){
+    .dbg{grid-template-columns:minmax(0,1fr)}
+  }
   .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:12px 14px}
+  /* Title + badge on one line, and the title gives way rather than sliding
+     under the badge: the 状态 card carries a 大小 badge, and at narrow widths
+     the two used to overlap into an unreadable "大小 120%白 C 侧". */
   .card h2{font-size:11.5px;margin:0 0 9px;color:var(--muted);font-weight:600;
-        letter-spacing:.1em;display:flex;justify-content:space-between}
+        letter-spacing:.1em;display:flex;justify-content:space-between;
+        align-items:center;gap:4px 8px;min-width:0;flex-wrap:wrap}
+  .card h2 > .t{min-width:0}
+  .card h2 .badge{flex:0 0 auto}
   dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:13px}
   dt{color:var(--muted)}
   dd{margin:0;font-variant-numeric:tabular-nums}
@@ -84,8 +169,8 @@
   .steps li.done{color:#7f8a96;text-decoration:line-through}
   .steps li.now{color:var(--accent);font-weight:600}
   code{background:#0d1218;padding:1px 5px;border-radius:4px;font-size:11.5px;color:#c8d3df}
-  .log{font:11.5px/1.7 Consolas,monospace;color:#9fb0c0;max-height:120px;overflow:auto;
-       white-space:pre-wrap}
+  .log{font:11.5px/1.7 Consolas,monospace;color:#9fb0c0;max-height:150px;overflow:auto;
+       white-space:pre-wrap;overflow-wrap:anywhere}
   .kv{display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0}
   .kv span{color:var(--muted)}
   .kv b{font-variant-numeric:tabular-nums}
@@ -101,13 +186,6 @@
        padding:9px 11px}
   .paint-err.show{display:block}
   .paint-err .dim{color:#c08a72;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
-  .upl{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-  .upl label{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;
-       background:#1c232c;border:1px dashed #33404d;border-radius:8px;padding:8px 10px;
-       font-size:12.5px;color:#b6c2cf;cursor:pointer;transition:border-color .12s,color .12s}
-  .upl label:hover{border-color:var(--accent);color:#e6ecf2}
-  .upl input{display:none}
-  .upl+.note{font-size:11.5px;color:#6d7883;margin-top:6px;line-height:1.6}
   .nohint{display:none;font-size:12px;color:#e8b06a;background:#241c10;
        border:1px solid #4a3a1e;border-radius:7px;padding:7px 9px;margin-top:8px;line-height:1.6}
   .nohint.show{display:block}
@@ -117,6 +195,15 @@
        width:0;transition:width .18s}
   .mixpct{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:38px;
        text-align:right}
+
+  /* Below ~860px the row can no longer hold both columns even with the screen
+     at its 320px floor, so stacking is the honest answer. The screen then gets
+     the full width instead of the leftover. */
+  @media (max-width:860px){
+    main{flex-wrap:wrap}
+    aside{flex:1 1 300px;width:auto}
+    .screen{--avail-w:calc(100vw - 120px);--avail-h:calc((100vh - 170px) * 4 / 3)}
+  }
 </style>
 </head>
 <body>
@@ -127,9 +214,11 @@
 </header>
 
 <main>
+  <div class="col">
   <div class="body" id="cam">
     <div class="brand">SONY</div>
     <div class="model">ILCE-7C · FW 2.00</div>
+    <button class="platebtn" id="plateCycle" title="点击切换底图（人物 / 风景 / 景物）">底图 <b id="plateN">1/3</b></button>
     <div class="grip"></div>
     <div class="bezel">
       <div class="screen" id="screen">
@@ -149,65 +238,11 @@
     </div>
   </div>
 
-  <aside>
+  <!-- The two readouts live under the camera, not in the side panel: they are
+       what changes when you tap, so they belong where your eyes already are. -->
+  <div class="dbg">
     <div class="card">
-      <h2>操作 <span id="phaseBadge" class="badge">booting</span></h2>
-      <div class="paint-err" id="paintErr"></div>
-      <div class="row">
-        <button id="btnShutter">半按快门</button>
-        <button id="btnTouch" disabled>轻触屏幕</button>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <button id="btnMenu" class="primary" disabled>长按 MENU</button>
-        <button id="btnReset">重启</button>
-      </div>
-      <div class="nextstep" id="nextStep">开机中…</div>
-      <ol class="steps" id="steps">
-        <li data-k="boot">等开机完成</li>
-        <li data-k="shutter">半按快门，激活触摸面板</li>
-        <li data-k="ignite">轻触屏幕一次，触发 dlopen 点火</li>
-        <li data-k="menu">长按 MENU 2 秒呼出浮层</li>
-        <li data-k="use">点一行选 look，拖滑块调强度</li>
-      </ol>
-      <div class="warnbox" id="freezeWarn">
-        <b>整机冻死（A7C-006 复现）</b><br>
-        开机装载期间按了 MENU。真机上这一幕是 UI 僵住、只能拔电池。点「重启」重来，
-        这次先等进度条走完。
-      </div>
-
-    </div>
-
-    <div class="card">
-      <h2>取景图片 <span id="plateTag" class="badge">内置静物</span></h2>
-      <div class="upl">
-        <label for="fImg">＋ 加载自己的图片</label>
-        <input type="file" id="fImg" accept="image/*">
-      </div>
-      <div class="row" style="margin-top:8px">
-        <button id="btnPlateReset" style="flex:1">恢复内置静物</button>
-      </div>
-      <div class="note">任意 JPG / PNG，会按 4:3 居中裁切。载入后 18 档全部按你的照片重新出图。</div>
-    </div>
-
-    <div class="card">
-      <h2>当前 look</h2>
-      <div class="kv"><span>槽位</span><b id="s-look" class="accent">—</b></div>
-      <div class="kv"><span>成像来源</span><b id="s-src">—</b></div>
-      <div class="kv"><span>强度</span><b id="s-strength">—</b></div>
-      <div class="kv"><span>下发次数</span><b id="s-apply">0</b></div>
-      <div class="kv"><span>packed</span><b id="s-packed">—</b></div>
-      <div class="mixrow">
-        <div class="mixbar"><i id="mixBar"></i></div>
-        <div class="mixpct" id="mixPct">—</div>
-      </div>
-      <div class="nohint" id="noLook">
-        还没选 look（槽位 0）。滑块调的是「当前 look 的强度」，没有 look 时它只能下发 0，<b>画面不会有任何变化</b>。
-        先点左边列表里的一行，再来拖滑块。
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>状态（读自 C 侧）</h2>
+      <h2><span class="t">状态（读自 C 侧）</span><span id="sizeBadge" class="badge">大小 —</span></h2>
       <dl>
         <dt>attach</dt><dd id="s-attach">-</dd>
         <dt>visible</dt><dd id="s-visible">-</dd>
@@ -219,8 +254,57 @@
     </div>
 
     <div class="card">
-      <h2>内核通道（模拟）</h2>
+      <h2><span class="t">内核通道（模拟）</span></h2>
       <div class="log" id="log">还没有下发</div>
+    </div>
+  </div>
+  </div>
+
+  <aside>
+    <div class="card">
+      <div class="sect">
+        <h2>操作 <span id="phaseBadge" class="badge">booting</span></h2>
+        <div class="paint-err" id="paintErr"></div>
+        <div class="row">
+          <button id="btnShutter">半按快门</button>
+          <button id="btnTouch" disabled>轻触屏幕</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button id="btnMenu" class="primary" disabled>长按 MENU</button>
+          <button id="btnReset">重启</button>
+        </div>
+        <div class="nextstep" id="nextStep">开机中…</div>
+        <ol class="steps" id="steps">
+          <li data-k="boot">等开机完成</li>
+          <li data-k="shutter">半按快门，激活触摸面板</li>
+          <li data-k="ignite">轻触屏幕一次，触发 dlopen 点火</li>
+          <li data-k="menu">长按 MENU 2 秒呼出浮层</li>
+          <li data-k="use">点一行选 look，拖滑块调强度</li>
+        </ol>
+        <div class="warnbox" id="freezeWarn">
+          <b>整机冻死（A7C-006 复现）</b><br>
+          开机装载期间按了 MENU。真机上这一幕是 UI 僵住、只能拔电池。点「重启」重来，
+          这次先等进度条走完。
+        </div>
+      </div>
+
+      <div class="sect">
+        <h2>当前 look</h2>
+        <div class="kv"><span>槽位</span><b id="s-look" class="accent">—</b></div>
+        <div class="kv"><span>成像来源</span><b id="s-src">—</b></div>
+        <div class="kv"><span>强度</span><b id="s-strength">—</b></div>
+        <div class="kv"><span>下发次数</span><b id="s-apply">0</b></div>
+        <div class="kv"><span>packed</span><b id="s-packed">—</b></div>
+        <div class="mixrow">
+          <div class="mixbar"><i id="mixBar"></i></div>
+          <div class="mixpct" id="mixPct">—</div>
+        </div>
+        <div class="nohint" id="noLook">
+          还没选 look（槽位 0）。滑块调的是「当前 look 的强度」，没有 look 时它只能下发 0，<b>画面不会有任何变化</b>。
+          先点左边列表里的一行，再来拖滑块。
+        </div>
+        <div class="nohint" id="kernRej"></div>
+      </div>
     </div>
   </aside>
 </main>
@@ -243,6 +327,22 @@ let bootT0 = performance.now();
 
 const STEPS = ['boot','shutter','ignite','menu','use'];
 const CUR = {boot:0, ready:1, shutter:2, live:3, frozen:0};
+
+/* Reloading used to be a cold boot: the server was reset, the 3 s boot replayed
+   and all three gates walked again, throwing away the overlay, the picked look,
+   the strength, the 微调 values and the history. That is a lot of friction when
+   you are iterating on a layout, and none of it is information -- the server
+   still holds every bit of it.
+
+   So a reload inside a tab that already got past the gates resumes instead.
+   sessionStorage is per-tab, so a new tab (or a closed-and-reopened one) still
+   cold boots: that is the path you want when comparing two builds side by side.
+   重启 and a frozen body both clear the flag -- those mean "start over". */
+const SESSION_KEY = 'a7c_sim_live';
+function sessionLive(){
+  try { return sessionStorage.getItem(SESSION_KEY) === '1'; }
+  catch (e) { return false; }        /* storage blocked: cold boot every load */
+}
 
 function setPhase(p){
   phase = p;
@@ -271,6 +371,10 @@ function setPhase(p){
     const i = STEPS.indexOf(li.dataset.k);
     li.className = i < cur ? 'done' : (i === cur ? 'now' : '');
   });
+  try {
+    if (p === 'live') sessionStorage.setItem(SESSION_KEY, '1');
+    else if (p === 'boot' || p === 'frozen') sessionStorage.removeItem(SESSION_KEY);
+  } catch (e) { /* storage blocked: every load cold boots, as before */ }
 }
 
 function bootTick(){
@@ -331,29 +435,20 @@ function strengthBlend(st){
   return STRENGTH_FLOOR + (1 - STRENGTH_FLOOR) * (v - 1) / 9;
 }
 
-function drift(){
-  const t = performance.now() / 1000;
-  return [Math.sin(t * 0.7) * 1.6 + Math.sin(t * 1.9) * 0.7,
-          Math.cos(t * 0.53) * 1.3 + Math.cos(t * 2.3) * 0.5];
-}
-
-/* The viewfinder image is pushed into the canvas ONCE per change and then only
- * translated. Drawing it every animation frame meant two 644x484 scaled bitmaps
- * at 60 fps for a picture that had not changed, which is what made the page feel
- * wedged. Nothing here depends on time except the handheld drift, and that is a
- * 1-2 px shift, so it goes on the ELEMENT as a transform where the compositor
- * handles it for free.
+/* The viewfinder image is pushed into the canvas ONCE per change and then left
+ * alone. Drawing it every animation frame meant two 644x484 scaled bitmaps at
+ * 60 fps for a picture that had not changed, which is what made the page feel
+ * wedged.
+ *
+ * There used to be a `drift()` here -- a 1-2 px handheld shake applied to both
+ * canvases as a CSS transform every frame. It was cute for about a second and
+ * then actively misleading: this tool's whole job is judging colour, and a
+ * picture that never holds still makes it hard to see whether a look changed
+ * anything or the frame just moved. Judging a LUT against a wobbling subject is
+ * like reading a colour chart on a bus. Removed at the user's request.
  *
  * `*Key` is what was last painted; when it still matches, the frame is skipped. */
 let liveKey = null, lookKey = null;
-
-function applyDrift(){
-  const s = screenEl.clientWidth ? screenEl.clientWidth / 640 : 1;
-  const [dx, dy] = drift();
-  const tf = `translate(${(dx * s).toFixed(2)}px, ${(dy * s).toFixed(2)}px)`;
-  cvLive.style.transform = tf;
-  cvLook.style.transform = tf;
-}
 
 function drawLive(force){
   const key = imgLive.src + '|' + (imgLive.complete ? imgLive.naturalWidth : 0);
@@ -467,10 +562,42 @@ function paint(s){
   $('mixPct').textContent = pct + '%';
   $('noLook').classList.toggle('show', (s.slot <= 0));
 
+  /* The kernel's answer, which the fake used to hard-code to "fine".
+   *
+   * -22 is EINVAL and it is NOT always a bug: slot 0 is refused by the module
+   * itself (`slot - 1` underflows), so "nothing selected" and an A/B hold both
+   * legitimately fail while the picture keeps the last good slot. An empty
+   * catalogue is the one case that really is broken -- the loader never ran and
+   * every slot bounces, which looks identical to a dead UI. */
+  const EINVAL = 0xFFFFFFEA;
+  const rej = $('kernRej');
+  if (s.catalog === 0) {
+    rej.innerHTML = `<b>内核目录是空的</b>（catalog_count = 0），所有槽位都会被拒绝（-22）。
+      真机上这意味着 <code>zvc_all_sel1.elf</code> 没跑起来 —— 面板照样能点，
+      但画面永远不动。`;
+    rej.classList.add('show');
+  } else if (s.dbg && s.dbg[4] === EINVAL && s.slot > s.catalog) {
+    /* Only "the slot is outside a catalogue that exists" is an anomaly.
+     *
+     * Slot 0 is refused by the module itself, so the -22 that follows "nothing
+     * selected" or an A/B hold is normal and must not raise an alarm -- and
+     * dbg[4] is the LAST answer, so a stale -22 from before the catalogue came
+     * back would otherwise keep the warning on screen forever. */
+    rej.innerHTML = `内核拒绝了槽 <b>${s.slot}</b>（-22），而目录里只有 ${s.catalog} 档 ——
+      目录没装载完整，超出的槽位选不动。`;
+    rej.classList.add('show');
+  } else {
+    rej.classList.remove('show');
+  }
+
   const p = s.plate || {};
-  $('plateTag').textContent = p.user ? (p.name || '已加载') : '内置静物';
-  $('plateTag').className = 'badge' + (p.user ? ' on' : '');
   if (p.stamp != null && p.stamp !== plateStamp){ reloadPlates(); }
+  const pn = $('plateN');
+  if (pn) {
+    const i = (p.index || 0) + 1, n = p.count || 0;
+    pn.textContent = n ? `${i}/${n}` : '—';
+    $('plateCycle').title = `底图 ${i}/${n}：${p.builtin || '—'}（点击切换：人物 / 风景 / 景物）`;
+  }
   $('s-attach').textContent = s.attach;
   $('s-visible').textContent = s.menu.visible ? '1（打开）' : '0（关）';
   $('s-page').textContent = `${s.menu.page + 1}`;
@@ -578,13 +705,24 @@ async function poll(){
 /* ---------- animation loop ---------- */
 function loop(){
   bootTick(); drawLive(); drawLook();
-  applyDrift();        /* 1-2 px handheld shake, handled by the compositor */
   requestAnimationFrame(loop);
 }
 loop();
 setInterval(poll, 90);
 
 /* ---------- input ---------- */
+/* How much the native 840x630 screen is scaled to fit this window. It is the
+   number that explains a tap "missing" on a small window, so it sits next to
+   the state readout instead of being something you have to work out. */
+function updateSizeBadge(){
+  const el = $('sizeBadge');
+  if (!el || !screenEl.clientWidth) return;
+  el.textContent = '大小 ' + Math.round(screenEl.clientWidth / 840 * 100) + '%';
+}
+window.addEventListener('resize', updateSizeBadge);
+if (window.ResizeObserver) new ResizeObserver(updateSizeBadge).observe(screenEl);
+updateSizeBadge();
+
 function pos(e){
   const b = screenEl.getBoundingClientRect();
   return {x: Math.round((e.clientX - b.left) / b.width * 640),
@@ -646,39 +784,24 @@ addEventListener('keyup', e => { if (e.key === 'm' || e.key === 'M') menuUp(); }
 $('btnShutter').onclick = () => { if (phase === 'ready') setPhase('shutter'); };
 $('btnTouch').onclick = () => { if (phase === 'shutter') setPhase('live'); };
 
-$('fImg').onchange = async e => {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  const tag = $('plateTag');
-  tag.textContent = '载入中…'; tag.className = 'badge';
-  try{
-    const dataUrl = await new Promise((res, rej) => {
-      const fr = new FileReader();
-      fr.onload = () => res(fr.result);
-      fr.onerror = () => rej(new Error('读取文件失败'));
-      fr.readAsDataURL(file);
-    });
-    const r = await fetch('/upload', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({image: dataUrl, name: file.name})});
-    const info = await r.json();
-    if (info.error) throw new Error(info.error);
-    plateStamp = info.stamp;
-    await post({type:'tick'});          // pull fresh scene (includes new stamp)
+/* One click = the next built-in photo (人物 → 风景 → 景物 → 人物).
+ *
+ * Deliberately NOT bound to the screen. A click there is a camera tap and is
+ * forwarded to the overlay, so sharing the surface would mean either losing a
+ * look selection or switching the photo on every list tap. */
+$('plateCycle').onclick = async () => {
+  const btn = $('plateCycle');
+  if (btn.disabled) return;
+  btn.disabled = true;                    // one step per click, even on a mash
+  try {
+    const r = await fetch('/plate/next', {method: 'POST'});
+    const sc = await r.json();
+    plateStamp = (sc.plate && sc.plate.stamp) || (plateStamp + 1);
+    paint(sc);
     reloadPlates();
-  }catch(err){
-    tag.textContent = '载入失败'; tag.className = 'badge bad';
-    console.error(err);
-  }finally{
-    e.target.value = '';
+  } finally {
+    btn.disabled = false;
   }
-};
-
-$('btnPlateReset').onclick = async () => {
-  const r = await fetch('/plate/reset', {method:'POST'});
-  const info = await r.json();
-  plateStamp = info.stamp;
-  await post({type:'tick'});
-  reloadPlates();
 };
 
 $('btnReset').onclick = async () => {
@@ -693,19 +816,36 @@ $('btnReset').onclick = async () => {
   setPhase('boot');
 };
 
-/* The server keeps the overlay state between page loads. Reloading the page
-   therefore used to leave the overlay *already open* on the server, so the next
-   long press of MENU toggled it CLOSED -- which reads as "MENU does nothing any
-   more". A page load is a cold boot: reset the body first, then run the gates.
-   The uploaded viewfinder plate is intentionally preserved by /event?reset. */
-setPhase('boot');
-(async () => {
-  try {
-    lastClock = -1;
-    await post({type:'reset'});
-  } catch (e) { /* server not up yet: poll() will recover */ }
+/* A hidden tab stops polling while the server's clock keeps running on real
+   time, so the first frame back used to fast-forward the state machine through
+   the whole gap (up to 600 ticks) and land mid-gesture. Tell the server to hold
+   the clock while we are away and carry on from the same tick afterwards.
+   The startup call also un-sticks a clock left paused by a resume POST that
+   never arrived -- a stuck clock looks exactly like a hung page. */
+function syncPause(){ post({type:'pause', on: document.hidden}); }
+document.addEventListener('visibilitychange', syncPause);
+
+if (sessionLive()) {
+  /* Resume: no server reset, no boot, no gates. The overlay, the picked look,
+     the strength, the 微调 values and the history are all still on the server,
+     and paint() rebuilds every client-side mirror of them from /scene. */
+  $('boot').classList.add('hide');
+  setPhase('live');
+  syncPause();
   poll();
-})();
+} else {
+  /* Cold boot: reset the body first, then run the gates. The uploaded
+     viewfinder plate is intentionally preserved by /event?reset. */
+  setPhase('boot');
+  (async () => {
+    try {
+      lastClock = -1;
+      await post({type:'reset'});
+    } catch (e) { /* server not up yet: poll() will recover */ }
+    syncPause();
+    poll();
+  })();
+}
 </script>
 </body>
 </html>

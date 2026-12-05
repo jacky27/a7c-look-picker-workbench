@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DLL = ROOT / "sim" / "build" / "a7c_sim.dll"
+LIB_NAME = {"win32": "a7c_sim.dll",
+            "darwin": "a7c_sim.dylib"}.get(sys.platform, "a7c_sim.so")
+DLL = ROOT / "sim" / "build" / LIB_NAME
 SCENE_CAP = 400_000
 
 
@@ -36,7 +38,11 @@ class Sim:
         d.sim_tick.argtypes = [ctypes.c_uint]
         d.sim_scene.argtypes = [ctypes.c_char_p, ctypes.c_int]
         d.sim_scene.restype = ctypes.c_int
+        d.sim_model.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        d.sim_model.restype = ctypes.c_int
+        d.sim_set_catalog_count.argtypes = [ctypes.c_int]
         self._buf = ctypes.create_string_buffer(SCENE_CAP)
+        self._model = None
         self.t = 0
         self.reset()
 
@@ -78,6 +84,21 @@ class Sim:
         n = self._d.sim_scene(self._buf, SCENE_CAP)
         if n <= 0:
             raise RuntimeError("scene buffer too small")
+        return json.loads(self._buf.value.decode("utf-8"))
+
+    def model(self):
+        """The look table / group table as look_menu.c sees it right now.
+
+        NOT cached, on purpose. It used to be read once per Sim because the
+        table never changed -- but v3.46 gave every look its own three custom
+        slots, so a group's row list grows when something is saved. Caching it
+        made the suite compare a stale 4-row list against a 5-row strip and call
+        that a product bug. The static half is still there (`groups[].base`,
+        plus every scalar), so "a group holds at most GROUP_MAX looks" stays
+        assertable without depending on what happens to be saved."""
+        n = self._d.sim_model(self._buf, SCENE_CAP)
+        if n <= 0:
+            raise RuntimeError("model buffer too small")
         return json.loads(self._buf.value.decode("utf-8"))
 
     def open_overlay(self):

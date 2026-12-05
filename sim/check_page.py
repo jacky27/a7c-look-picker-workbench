@@ -8,11 +8,13 @@ long-press MENU -> double-tap a row -> drag the slider, and screenshots each
 step. Catches JS errors, dead buttons and canvas that never paints, none of
 which the headless C tests can see.
 """
+import io
 import os
 import sys
 import time
 from pathlib import Path
 
+from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
 
 def find_chromium():
@@ -81,12 +83,24 @@ def main():
         # was left open, a fresh page used to inherit "already visible", so the
         # next long press toggled it CLOSED -- reported as "MENU stopped
         # working". Opening it on purpose, then loading the page, must fix that.
+        #
+        # The hold is driven by the SERVER's virtual clock, which advances by
+        # real elapsed time. `sleep(2.2)` is therefore a guess: a machine that
+        # starves the tick loop ships fewer than 2000 ms of virtual time and the
+        # panel stays shut, which showed up here as "setup: could not leave the
+        # overlay open" roughly one run in three. Assert on the state instead of
+        # on the wall clock.
         api("/event", {"type": "reset"})
         api("/event", {"type": "menu", "down": True})
-        time.sleep(2.2)
+        opened = False
+        for _ in range(40):                      # up to ~4 s of real time
+            time.sleep(0.1)
+            if api("/scene")["menu"]["visible"] == 1:
+                opened = True
+                break
         api("/event", {"type": "menu", "down": False})
         time.sleep(0.3)
-        if api("/scene")["menu"]["visible"] != 1:
+        if not opened or api("/scene")["menu"]["visible"] != 1:
             fails.append("setup: could not leave the overlay open")
         print(f"left the overlay open on the server (visible=1)")
 
@@ -122,6 +136,34 @@ def main():
         vis = pg.inner_text("#s-visible")
         print(f"visible after long press: {vis}")
         pg.screenshot(path=str(OUT / "page-3-overlay.png"))
+
+        # ---- the picture must hold still ------------------------------------
+        #
+        # There used to be a `drift()` -- a 1-2 px sinusoidal handheld shake on
+        # both canvases, recomputed every animation frame. It looked alive and
+        # made the page useless for its actual job: judging colour. A frame that
+        # never stops moving hides whether a look changed the picture or the
+        # picture just moved, and comparing two graded frames is exactly what
+        # this tool exists for.
+        #
+        # Asserted by pixel equality across ~4 animation frames' worth of time.
+        # Any reintroduced drift, parallax, flicker or idle redraw shows up here
+        # as a non-zero difference -- including a 1 px transform, which is what
+        # the old code did.
+        screen_el = pg.locator("#screen")
+        frames = []
+        for _ in range(3):
+            frames.append(Image.open(io.BytesIO(screen_el.screenshot())).convert("RGB"))
+            time.sleep(0.4)
+        worst = 0.0
+        for i in range(1, len(frames)):
+            st = ImageStat.Stat(ImageChops.difference(frames[0], frames[i]))
+            worst = max(worst, max(st.extrema[k][1] for k in range(3)))
+        print(f"steady-frame max pixel delta: {worst}")
+        if worst != 0:
+            fails.append(
+                f"the viewfinder must not move or repaint while idle: frames "
+                f"taken 0.4 s apart differ by up to {worst}/255")
 
         # double-tap the 3rd row
         sc = pg.evaluate("fetch('/scene').then(r=>r.json())")
@@ -204,6 +246,48 @@ def main():
             return n;
         }""")
         print(f"overlay pixels painted: {painted}")
+
+        # ---- the plate switch ------------------------------------------------
+        #
+        # One click must advance exactly one photo and wrap. The risk this
+        # guards is specific: the button lives on the camera BODY, not on the
+        # screen, because a click on the screen is a camera tap. If someone
+        # "tidies" it onto the picture, every click both switches the photo and
+        # selects a look -- so the assertion is that a click changes the plate
+        # index by one AND leaves the overlay's slot alone.
+        if api("/scene").get("plate", {}).get("count", 0) < 2:
+            fails.append("sim/plates/ is empty: the built-in photo set is missing")
+        else:
+            before = api("/scene")
+            pg.click("#plateCycle")
+            time.sleep(0.6)
+            after = api("/scene")
+            d_index = (after["plate"]["index"] - before["plate"]["index"]) % 3
+            print(f"plate click: {before['plate']['builtin']} -> "
+                  f"{after['plate']['builtin']} (index +{d_index})")
+            if d_index != 1:
+                fails.append(f"one click must advance one plate, advanced {d_index}")
+            if after["slot"] != before["slot"]:
+                fails.append(
+                    f"the plate button must not touch the look slot: "
+                    f"{before['slot']} -> {after['slot']}")
+            # Wrap: one full lap of `count` clicks must come back to the same
+            # photo. (N-1 more after the first click, since that one already
+            # moved us off the starting index.)
+            start_index = after["plate"]["index"]
+            for _ in range(after["plate"]["count"]):
+                pg.click("#plateCycle")
+                time.sleep(0.35)
+            wrapped = api("/scene")["plate"]["index"]
+            if wrapped != start_index:
+                fails.append(
+                    f"a full lap of {after['plate']['count']} clicks must return "
+                    f"to index {start_index}, got {wrapped}")
+            badge = pg.locator("#plateN").inner_text()
+            print(f"plate badge: {badge}")
+            if "/" not in badge:
+                fails.append(f"the plate badge should read N/M, got {badge!r}")
+
         print(f"js errors: {len(errors)}")
         for e in errors[:6]:
             print("  ", e)

@@ -8,15 +8,49 @@
 | 相机上真实存在 | 仿真器里的替身 | 在哪 |
 |---|---|---|
 | Sony SDK 的 21 个 `_ZN…` 符号 | 真实现：每个控件记住自己的几何、颜色、文字 | `sim_sony.c` |
-| `write(0x7E5D, …)` 进 `zvc_fl4.ko` | 记录槽位 + 强度字，不执行 | `sim_kernel_apply()` |
+| `write(0x7E5D, …)` 进 `zvc_fl4.ko` | 记录槽位 + 强度字，并**按模块自己的三道校验返回 -22** | `sim_kernel_apply()` |
+| `catalog_count`（开机由 `zvc_all_sel1.elf` 灌） | 可设的上限，默认 18；设 0 复现"目录没装上" | `sim_set_catalog_count()` |
 | `dlopen` 桩触发的那次 tick | 驱动按虚拟时钟调 `onAnimate` 槽位 | `sim_tick()` |
 | 实体 MENU 键 | `GetEventStatus` 返回可设的开/关 | `sim_set_menu()` |
 | 触摸面板 | `getMousePosInFramebuffer` 返回注入坐标 | `sim_set_touch()` |
 | `zvc_fl4.ko` 的 LUT 采样 | 18 档基础色阶 + 五项微调曲线（近似） | `grade.py` |
-| 实时取景画面 | 静物底图 + 手持微抖 + 扫描线/眩光 | `render.py` |
+| 实时取景画面 | 内置照片底图 + 静态扫描线/眩光（**不抖**，见下） | `render.py` |
+
+**底图是三张真实照片**（`sim/plates/`）：人物、风景、景物，都是 SONY NEX-5N
+出的原片，点机身右上「底图 N/3」循环。在此之前底图是画出来的四个饱和小球 ——
+颜色可控，但**没有肤色、没有天空渐变、没有中性灰**，ClassicChrome 抽色、
+Velvia 过饱和、白平衡偏移这些行为在上面全都看不出来。照片是唯一能回答
+「这档 look 到底干了什么」的底。来源与许可见 `plates/CREDITS.md`。
+
+**画面是静止的。** 曾经有一层 `drift()`：两个画布每帧吃一个 1-2 px 的正弦位移，
+模拟手持。看着是活的，但对这个工具是**有害的** —— 它的全部工作就是判断颜色，
+而一张永远在动的图让人分不清"画面变了"和"画面挪了"。判 LUT 对着抖动的被摄体，
+等于在公交车上读色卡。已删除，并由 `check_page.py` 的
+「steady-frame max pixel delta」守着（连续 3 帧逐像素比较，必须为 0）。
 
 替身不是"什么都不做"的桩：位置错一次、文字漏一次，画面里立刻看得出来。
 灰掉一部分反而会让假象通过 —— 所以每个符号都是真实现。
+
+**例外，且是重要的一条**：`sim_kernel_apply()` 曾经无条件 `return 0`，
+这让"内核拒绝了这次下发"整条路径在仿真器里根本不存在。现在它按 `.ko` 反汇编
+得到的三道校验返回 `-EINVAL`：
+
+```
+packed >> 28 != 0            -> -22   （强度越过 bit27，整条丢弃）
+slot 不在 1..24              -> -22   （d54: sub r3,r5,#1; cmp r3,#23; bhi）
+slot > catalog_count         -> -22   （dcc: cmp r5, catalog_count）
+```
+
+由此得到两个**真机上本来就成立、但以前在这里测不到**的事实：
+
+- **槽位 0 不是"关"**。`slot - 1` 下溢成 `0xFFFFFFFF`，被第一道挡掉。浮层在
+  "什么都没选"和 A/B 按住时确实会下发 0，那两次失败是**预期行为**，画面保持
+  上一个成功的槽。
+- **`catalog_count == 0` 时每一次选档都失败**。这是最像"UI 坏了"的现场故障：
+  面板能点、行会亮、画面永不动。`zvc_all_sel1.elf` 没跑起来就是这个结果。
+
+页面在「当前 look」里会把这两种情况直接写出来（`#kernRej`），
+自检里对应 `kernel_refuses_*` 三个用例。
 
 ## 源码从哪来
 
@@ -40,3 +74,26 @@ python sim/build.py                        # 自动找同级目录
 - 虚拟时钟由 `sim_tick()` 推进，服务端按真实流逝时间补步长，所以"长按 2 秒"是真的 2 秒
 - 每个 checkout 的 `/scene` 都带 `root` 字段。同一端口上跑两份时靠它认领，别靠端口号猜
 - `build.py` 判断 DLL 是否被占用也看这个字段 —— 主项目占着 8899 时不该报成我们被锁
+
+## 模型导出：为什么 `Sim.model()` 不缓存
+
+`sim_sony.c: sim_model()` 把 `look_menu.c` 的表直接读出来，测试不再抄一份。
+**但它不能缓存**（`simlib.Sim.model()` 早期版本缓存了，后来删掉）：
+
+v3.46 把自定义槽从「全局 3 槽 + 独立组」改成「每条 look 自带 3 槽」，
+于是 `groups[].items` 变成**状态相关** —— 存一个 v2，那一组就多一行。
+缓存住的旧列表会让自检拿 4 行去比 5 行的 strip，然后报一个并不存在的产品 bug。
+
+所以导出分成两半：
+
+| 字段 | 性质 | 用途 |
+|---|---|---|
+| `groups[].base[]` | 静态 | 「一组 base look 不超过 `GROUP_MAX`」这类不变量 |
+| `groups[].items[]` | **实时** | 当前实际画哪几行（含已存的 v1/v2/v3） |
+| `custom_id_base` / `group_hint` / `group_max` | 静态 | 解码条目 id、认出预留行 |
+
+条目 id 编码：`0..17` 是 look，`CUSTOM_BASE + base*CUSTOM_SLOTS + slot` 是自定义版本，
+`GROUP_HINT (-2)` 是「自定义」组那行不可点的「（预留）」。
+母体 look **不存进槽里**，由 id 的下标反解 —— 存两份必然会有一天不同步。
+
+`scene.menu.custom_saves[18]` 是每条 look 存了几个 v（状态，不是模型）。

@@ -55,6 +55,59 @@ def write_cube(path, size, fn):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _select_any_look():
+    """Open the overlay, tap a real look row, return the resulting slot.
+
+    Coordinates come out of the scene's own node list, so a layout change moves
+    the target instead of invalidating it. Only rows are candidates: the group
+    key sits at the very top and the paging key / card sit below the rows, and
+    tapping either of those would leave slot == 0 and prove nothing.
+
+    Retried, because opening the overlay is a 2 s HOLD measured against the
+    server's own virtual clock: a machine that starves the tick loop for a
+    moment can end the hold short of 2000 ms and the panel never opens. That
+    showed up as two failures in the same run (the selection and the LUT check
+    downstream of it) once in a while -- the classic flaky gate, which is worse
+    than a missing one because it teaches people to re-run instead of read.
+    Three attempts, then a message that says the hold itself failed.
+    """
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.6)
+        slot = _open_and_tap_a_row()
+        if slot > 0:
+            return slot
+    return 0
+
+
+def _open_and_tap_a_row():
+    api("/event", {"type": "reset"})
+    api("/event", {"type": "menu", "down": True})
+    time.sleep(2.15)                     # the hold needs 2000 ms of virtual clock
+    api("/event", {"type": "menu", "down": False})
+    sc = api("/scene")
+    if not sc.get("menu", {}).get("visible"):
+        return 0                          # the hold did not register
+    labels = [n for n in sc.get("nodes", []) if n.get("k") == 2 and n.get("t")]
+    if not labels:
+        return 0
+    card_y = max(n["y"] for n in labels)          # the mode card is the bottom band
+    # Rows: labels that sit clearly below the top key and above the card, and
+    # are the widest band of the strip. y step is uniform, so take the first
+    # two candidates that are at least a row height apart.
+    rows = sorted((n for n in labels
+                   if 55 < n["y"] < card_y - 40 and n.get("x", 0) < 160),
+                  key=lambda n: n["y"])
+    for n in rows:
+        x, y = n["x"] + n["w"] / 2, n["y"] + n["h"] / 2
+        api("/event", {"type": "down", "x": round(x), "y": round(y)})
+        api("/event", {"type": "up", "x": round(x), "y": round(y)})
+        got = api("/scene")["slot"]
+        if got > 0:
+            return got
+    return 0
+
+
 def main():
     fails = 0
 
@@ -100,28 +153,34 @@ def main():
     check("strength=1 等于满档", np.abs(np.asarray(lutv.apply(small, 1.0), np.float32) - full).max() == 0)
 
     # ---- 4. server picks the .cube up and lets it go again ----
+    #
+    # The slot is *read back*, not aimed at. This block used to tap hard-coded
+    # pixels for "the 13th look" and assert slot == 13; when v3.62 moved the
+    # strip those taps landed on a different row and the case failed with
+    # "slot=16" -- a product that was working, measured with a map that no
+    # longer matched the terrain. What the wiring actually promises is "a .cube
+    # named after the active slot takes over that slot", so the test asks the
+    # scene which slot is active and names the file after that.
     try:
         api("/scene")
     except Exception:
         print("[SKIP ] 服务器未运行，跳过 /lut 接线检查（python sim/server.py 8900）")
     else:
-        target = LUT_DIR / "13.cube"
+        # Self-contained precondition. /kernel/catalog exists so a case can
+        # pretend the boot loader failed; that means a leftover count from
+        # another tool can make THIS file fail for a reason that has nothing to
+        # do with LUTs. A gate that can be poisoned by ambient state is a gate
+        # that will be ignored, so the empty-catalogue state is cleared first.
+        api("/kernel/catalog", {"count": 18})
+        slot = _select_any_look()
+        check("能选中一个 look（slot > 0）", slot > 0, f"slot={slot}")
+        target = LUT_DIR / f"{slot:02d}.cube"
         shutil.copy(LUT_DIR / "velvia_demo.cube", target)
         try:
             api("/lut/reload", {})
-            api("/event", {"type": "reset"})
-            api("/event", {"type": "menu", "down": True})
-            time.sleep(2.15)                     # the hold needs 2000 ms of virtual clock
-            api("/event", {"type": "menu", "down": False})
-            for _ in range(2):
-                api("/event", {"type": "down", "x": 88, "y": 390})
-                api("/event", {"type": "up", "x": 88, "y": 390})
-            for _ in range(2):
-                api("/event", {"type": "down", "x": 80, "y": 221})
-                api("/event", {"type": "up", "x": 80, "y": 221})
             sc = api("/scene")
-            check(f"放入 13.cube 后 slot 13 走真 LUT（slot={sc['slot']}）",
-                  sc["slot"] == 13 and sc["lut"]["mode"] == "cube", str(sc["lut"]))
+            check(f"放入 {target.name} 后 slot {slot} 走真 LUT",
+                  sc["slot"] == slot and sc["lut"]["mode"] == "cube", str(sc["lut"]))
         finally:
             target.unlink(missing_ok=True)
             api("/lut/reload", {})

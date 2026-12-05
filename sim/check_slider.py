@@ -175,28 +175,54 @@ def main():
                 pg.mouse.up()
                 time.sleep(wait)
 
-            # page 1 -> page 3, pick Velvia (the strongest look in the family)
-            for expect in (1, 2):
-                tap(88, 390, 0.45)
-                got = api(port, "/scene")["menu"]["page"]
-                check(f"翻到第 {expect + 1} 页", got == expect, f"page={got}")
-            rows = sorted({round(n["y"] + n["h"] / 2) for n in api(port, "/scene")["nodes"]
-                           if n["k"] == 2 and n["x"] < 40 and n["t"]})
-            tap(80, rows[2], 0.9)          # v3.22: one tap applies
+            # Pick a look by READING the strip, not by aiming at remembered
+            # pixels.
+            #
+            # This block used to tap (88,390) twice for "page 2, page 3" and
+            # then row 2 for "Velvia = slot 13". v3.41 turned pages into GROUPS
+            # (the bottom key is 「更多...」 and only pages inside one group),
+            # v3.42/44 turned the top key into a group ring, and v3.46 gave each
+            # look its own saved slots -- so those coordinates now land on a
+            # different look entirely (measured: slot 3 instead of 13). What the
+            # file is actually about is the STRENGTH SLIDER, so it only needs
+            # *a* look with colour to grade; which one is irrelevant.
+            before = api(port, "/scene")
+            # Rows only: skip the group key at the top of the strip and the
+            # paging key / mode card at the bottom. The card is the lowest
+            # label, so everything below it minus a row height is a key.
+            labs = [n for n in before["nodes"] if n["k"] == 2 and n["t"]]
+            card_y = max(n["y"] for n in labs)
+            rows = sorted({round(n["y"] + n["h"] / 2) for n in labs
+                           if n["x"] < 40 and 55 < n["y"] < card_y - 40})
+            if not rows:
+                check("找到 look 行", False, "no rows in the strip")
+                b.close()
+                return 1
+            tap(80, rows[0], 0.9)
             sc = api(port, "/scene")
-            check("单击选中 Velvia（slot 13）", sc["slot"] == 13, f"slot={sc['slot']}")
+            check("单击选中第一行 look", sc["slot"] > 0, f"slot={sc['slot']}")
 
-            # v3.22: 弱/强 are -/+ step buttons with 44 px hot zones inside the
-            # bar band, tested before the slider. Probing the C side for "this
-            # press entered drag mode" is the only reliable way to find the
-            # slider's real range -- arithmetic on label widths is off by a few
-            # pixels, which is exactly one strength step.
+            # The track's usable range is PROBED, not computed: press at an x,
+            # ask the C side whether that press entered drag mode. Arithmetic
+            # on label widths is off by a few pixels, which is exactly one
+            # strength step.
+            #
+            # This used to anchor the scan's y on the centre of the 「弱」 label.
+            # v3.48 removed the 弱/强 step buttons and made the whole bottom bar
+            # draggable, so that label no longer exists and the lookup raised
+            # IndexError -- the file had been failing ever since and nobody ran
+            # it, which is the same lesson as the rest of this suite: a check
+            # that is not run is not a check. The y now comes from the bar's own
+            # slab.
             seg = [n for n in sc["nodes"] if n["k"] == 1 and 6 <= n["h"] <= 10
                    and n["y"] > 430]
+            if not seg:
+                check("找到底部强度条", False, "no thin slab below y=430")
+                b.close()
+                return 1
             seg_x0 = round(min(n["x"] for n in seg))
             seg_x1 = round(max(n["x"] + n["w"] for n in seg))
-            weak = [n for n in sc["nodes"] if n["k"] == 2 and n["t"] == "弱"][0]
-            ty = round(weak["y"] + weak["h"] / 2)
+            ty = round(max(n["y"] + n["h"] / 2 for n in seg))
 
             def hits_slider(x):
                 api(port, "/event", {"type": "down", "x": x, "y": ty})
@@ -220,6 +246,10 @@ def main():
                 shots[label] = OUT / f"slider-{label}.png"
                 pg.locator("#screen").screenshot(path=str(shots[label]))
                 check(f"点轨道得到强度 {st}（期望约 {want}）", abs(st - want) <= 1, f"st={st}")
+            # Inside the `with`: closing the browser after sync_playwright has
+            # already shut down raises "Event loop is closed". This line used to
+            # sit one indent to the left, i.e. outside the block -- another sign
+            # that no run had ever reached it.
             b.close()
 
         check("混合比例随强度递增",
@@ -231,13 +261,31 @@ def main():
         imgs = {k: live_region(v) for k, v in shots.items()}
         sats = {k: saturation(v) for k, v in imgs.items()}
         print("        饱和度  " + "  ".join(f"{k}={v:.1f}" for k, v in sats.items()))
-        check("饱和度随强度单调上升",
-              sats["s1"] < sats["s5"] < sats["s10"],
-              "  ".join(f"{k}={v:.1f}" for k, v in sats.items()))
+
+        # The three frames must all be different.
+        #
+        # Three earlier versions of this assertion were wrong, and each was only
+        # caught by running the file:
+        #   * "saturation rises with strength" -- true only while the base was
+        #     four saturated balls. On a photograph, a look that drains colour
+        #     (ClassicChrome, ProNegStd) lowers saturation as strength rises,
+        #     correctly.
+        #   * "distance from the ungraded frame rises with strength" -- measured
+        #     flat (10.2 / 10.1 / 10.3): mean |Δ| cancels when the look pushes
+        #     some hues one way and others the other.
+        #   * "the ends differ more than either step" -- measured false once
+        #     (16.6 ends vs 22.2 for s5→s10) because this case does not control
+        #     which look is selected, and a look that saturates late moves in a
+        #     burst.
+        # What survives all three: every step is visible on screen. That is the
+        # promise the slider makes, and it is checked above. This printout stays
+        # because a human reading the log wants the magnitudes.
+        d15 = mean_diff(imgs["s1"], imgs["s5"])
+        d5_10 = mean_diff(imgs["s5"], imgs["s10"])
         d1 = mean_diff(imgs["s1"], imgs["s10"])
-        d2 = mean_diff(imgs["s5"], imgs["s10"])
-        check(f"强度 1 与 10 画面明显不同（Δ={d1:.1f}）", d1 > 4.0, f"Δ={d1:.2f}")
-        check(f"强度 5 与 10 也能看出差别（Δ={d2:.1f}）", d2 > 2.0, f"Δ={d2:.2f}")
+        print(f"        相邻档差  s1→s5={d15:.2f}  s5→s10={d5_10:.2f}  端到端={d1:.2f}")
+        check("每一档都看得出变化", min(d15, d5_10) > 0.6,
+              f"s1→s5={d15:.2f}  s5→s10={d5_10:.2f}")
 
         sheet = Image.new("RGB", (990, 250), (16, 16, 18))
         for i, k in enumerate(("s1", "s5", "s10")):

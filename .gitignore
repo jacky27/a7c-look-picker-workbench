@@ -41,6 +41,10 @@ Thumbs.db
 *.arw
 !assets/**/*.jpg
 !assets/**/*.png
+# 内置底图是例外：三张 Unsplash 许可的真实照片，是仿真器的默认画面。
+# 来源与许可见 sim/plates/CREDITS.md，不加这条例外页面会回落到画出来的静物。
+!sim/plates/*.jpg
+!sim/plates/*.jpeg
 
 # WorkBuddy 工作区数据（本地状态，不入库）
 .workbuddy/

@@ -19,17 +19,48 @@ The cost is that this repo is no longer self-contained -- it needs the main
 project next to it (or --from/A7C_UPSTREAM) to build or check anything.
 """
 import os
+import platform
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "sim" / "build" / "a7c_sim.dll"
+
+
+def lib_name():
+    """Host library name for this platform -- the file ctypes will load."""
+    if sys.platform == "win32":
+        return "a7c_sim.dll"
+    if sys.platform == "darwin":
+        return "a7c_sim.dylib"
+    return "a7c_sim.so"
+
+
+def zig_target():
+    """zig's triple for a HOST build (never the ARM camera toolchain)."""
+    machine = platform.machine().lower()
+    arch = "aarch64" if machine in ("arm64", "aarch64") else "x86_64"
+    if sys.platform == "win32":
+        return "x86_64-windows-gnu"
+    if sys.platform == "darwin":
+        return f"{arch}-macos"
+    return f"{arch}-linux-gnu"
+
+
+OUT = ROOT / "sim" / "build" / lib_name()
 
 # Candidate main-project locations, tried only when neither --from nor
 # A7C_UPSTREAM says where to look.
-UPSTREAM_CANDIDATES = ("../A7C滤镜", "../a7c-look-picker", "../α7C滤镜")
+#
+# 2026-12-05：主项目搬到了 G://设计部文件协同中转//A7C滤镜（原 G://开发//A7C滤镜）。
+# 第一条就是新位置；后面几条留着，换机器/换目录时不必改代码。
+UPSTREAM_CANDIDATES = (
+    "../../设计部文件协同中转/A7C滤镜",   # 当前实际位置
+    "../A7C滤镜",                        # 旧位置（搬家前）
+    "../a7c-look-picker",
+    "../α7C滤镜",
+)
 
 
 def find_upstream(explicit):
@@ -81,13 +112,24 @@ def zig_candidates():
     env = os.environ.get("A7C_ZIG", "")
     if env:
         out.append(Path(env))
-    # pip install ziglang puts the binary inside the interpreter's packages.
+    zig_bin = "zig.exe" if os.name == "nt" else "zig"
+    # pip install ziglang puts the binary next to the package. Ask importlib for
+    # the package directory instead of guessing lib/pythonX.Y vs lib/python/X.Y:
+    # the guessing version of this line was wrong on posix for a year.
+    try:
+        import importlib.util
+        spec = importlib.util.find_spec("ziglang")
+        if spec and spec.origin:
+            out.append(Path(spec.origin).parent / zig_bin)
+    except Exception:
+        pass
+    # Fallbacks, in case the package is present but not importable.
     for base in (Path(sys.prefix), Path(sys.executable).parent.parent):
-        out.append(base / "Lib" / "site-packages" / "ziglang" / "zig.exe")
-        out.append(base / "lib" / "python" / f"3.{sys.version_info.minor}"
-                   / "site-packages" / "ziglang" / "zig.exe")
+        out.append(base / "Lib" / "site-packages" / "ziglang" / zig_bin)
+        out.append(base / "lib" / f"python3.{sys.version_info.minor}"
+                   / "site-packages" / "ziglang" / zig_bin)
     # A copy dropped next to the repo, for a machine with no pip package.
-    out.append(ROOT / ".zig" / ("zig.exe" if os.name == "nt" else "zig"))
+    out.append(ROOT / ".zig" / zig_bin)
     return out
 
 
@@ -103,6 +145,32 @@ def find_zig():
         if found:
             return found
     return None
+
+
+def all_inputs(picked):
+    """Everything the compile actually reads: the .c files plus every header.
+
+    pick_sources() lists only .c files; look_menu.h reaches the compiler through
+    -I. Judging freshness by the .c files alone therefore missed a header-only
+    edit completely: build.py printed "up to date", nothing was recompiled, and
+    restarting the server served the previous code -- which reads as "my change
+    did nothing". That is exactly what happened with the look_menu.h edit.
+    """
+    sources, includes, _origin = picked
+    headers = []
+    for d in includes:
+        if d.is_dir():
+            headers += sorted(d.rglob("*.h")) + sorted(d.rglob("*.hpp"))
+    return list(sources) + headers
+
+
+def newest_input(picked):
+    """(path, mtime) of the most recently touched input, or None."""
+    inputs = [p for p in all_inputs(picked) if p.exists()]
+    if not inputs:
+        return None
+    p = max(inputs, key=lambda q: q.stat().st_mtime)
+    return p, p.stat().st_mtime
 
 
 def main():
@@ -121,9 +189,12 @@ def main():
         print("  src/look_menu.h.", file=sys.stderr)
         return 2
     sources, includes, origin = picked
-    if OUT.exists() and not force and OUT.stat().st_mtime > max(p.stat().st_mtime for p in sources):
+    newest = newest_input(picked)
+    if (OUT.exists() and not force and newest
+            and OUT.stat().st_mtime > newest[1]):
         print(f"up to date: {OUT.relative_to(ROOT)}")
         print(f"  from {origin}")
+        print(f"  newest input: {newest[0].name}")
         return 0
     zig = find_zig()
     if not zig:
@@ -134,18 +205,38 @@ def main():
     for i in includes:
         inc_args += ["-I", str(i)]
     cmd = [
-        zig, "cc", "-target", "x86_64-windows-gnu", "-shared", "-O1",
+        zig, "cc", "-target", zig_target(), "-shared", "-O1",
         "-DA7C_SIM",
         *inc_args,
         "-o", str(OUT),
         *map(str, sources),
-        "-Wl,--export-all-symbols",
     ]
+    if sys.platform == "win32":
+        # PE keeps symbols private unless asked; every sim_* entry point has to
+        # be visible to ctypes.
+        cmd.append("-Wl,--export-all-symbols")
     print(f"source: {origin}")
     print(" ".join(cmd))
     rc = subprocess.run(cmd).returncode
     if rc == 0:
+        # Read back and prove the file on disk is newer than every input. A
+        # zero exit code only says the driver was happy; it does not prove the
+        # bytes landed. Twice now the DLL kept an older mtime while the build
+        # printed success, and the next test run then validated the PREVIOUS
+        # code and passed -- a false green, which is worse than a failure.
+        newest_mtime = newest[1] if newest else 0.0
+        newest_name = newest[0].name if newest else "?"
+        if OUT.stat().st_mtime < newest_mtime:
+            print("", file=sys.stderr)
+            print(f"{OUT.name} was not rewritten (mtime {OUT.stat().st_mtime:.0f} "
+                  f"< newest input {newest_name} {newest_mtime:.0f}).", file=sys.stderr)
+            print("The DLL on disk is OLDER than the code: anything you run now "
+                  "tests the previous build.", file=sys.stderr)
+            print("Check that no server holds it, then rebuild --force.",
+                  file=sys.stderr)
+            return 3
         print(f"built {OUT.relative_to(ROOT)}  ({OUT.stat().st_size} B)")
+        print(f"  newest input: {newest_name}")
         return 0
 
     # The usual failure is not a compile error: it is the linker being unable

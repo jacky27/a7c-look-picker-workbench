@@ -8,6 +8,7 @@ copy. Layout, hit areas and state, on the other hand, are the real ones.
 `live_view()` is also served to the browser simulator as /live.png; the page
 then grades it per look so the picture really changes when you pick one.
 """
+import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -134,10 +135,74 @@ def live_view(w=W, h=H):
 
 
 # ---------------------------------------------------------------------------
+# Built-in plates: three real photographs, cycled with one click.
+#
+# These replaced the drawn still life (four saturated balls). The balls were
+# controllable, which was the point, and useless as a test: no skin, no sky
+# gradient, no neutral grey. ClassicChrome draining colour, Velvia blowing it
+# up, a white-balance shift -- none of it is visible on plastic spheres. All
+# three are SONY NEX-5N originals, 4:3, one subject each (see plates/CREDITS.md).
+#
+# Order is by filename so adding a fourth plate needs no code change.
+# ---------------------------------------------------------------------------
+PLATES_DIR = Path(__file__).resolve().parent / "plates"
+PLATE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def plates() -> list:
+    if not PLATES_DIR.is_dir():
+        return []
+    return sorted(p for p in PLATES_DIR.iterdir()
+                  if p.is_file() and p.suffix.lower() in PLATE_SUFFIXES)
+
+
+PLATE_INDEX = 0            # which built-in plate is on screen
+
+
+def plate_index():
+    return PLATE_INDEX
+
+
+def plate_count():
+    return len(plates())
+
+
+def current_plate():
+    """(path or None, display name)."""
+    got = plates()
+    if not got:
+        return None, ""
+    i = PLATE_INDEX % len(got)
+    return got[i], got[i].stem
+
+
+def cycle_plate(step=1):
+    """Advance the built-in plate, wrap around.
+
+    Also drops any uploaded photo: the upload and the built-in set are two ways
+    of answering the same question, and a click on 「底图」 is a clear statement
+    that the caller wants the built-in ones back.
+    """
+    global PLATE_INDEX
+    n = plate_count()
+    if n:
+        PLATE_INDEX = (PLATE_INDEX + step) % n
+    clear_user_plate()
+    return PLATE_INDEX
+
+
+def set_plate_index(i):
+    global PLATE_INDEX
+    n = plate_count()
+    PLATE_INDEX = (int(i) % n) if n else 0
+    return PLATE_INDEX
+
+
+# ---------------------------------------------------------------------------
 # User-supplied plate: "load my own photo and switch looks on it".
 #
 # Set once from the page (POST /upload) and every look is then re-graded from
-# that photo instead of the built-in still life. Kept as a module-level path so
+# that photo instead of the built-in plate. Kept as a module-level path so
 # both the HTTP handler and the PNG renderer see the same picture.
 # ---------------------------------------------------------------------------
 USER_PLATE = None          # absolute path to the uploaded image, or None
@@ -168,13 +233,41 @@ def cover(img, w=W, h=H):
     return img.crop((left, top, left + w, top + h))
 
 
+_BASE_CACHE = {}           # (path, stat stamp, w, h) -> RGB image
+
+
 def base_image(w=W, h=H):
-    """The ungraded frame: the user's photo if one was loaded, else the still life."""
+    """The ungraded frame: uploaded photo, else the current built-in plate.
+
+    `live_view()` is still the last resort -- if sim/plates/ is missing (a fresh
+    clone that ignored it, or someone deleted it) the drawn still life keeps the
+    page working instead of showing a black frame.
+
+    Decoding a 1280x960 JPEG takes ~12 ms, and one cold load grades 19 looks, so
+    the decoded frame is cached by (path, size, mtime). Editing a plate file in
+    place changes its stat stamp and is picked up without a restart.
+    """
+    global _BASE_CACHE
+    src = None
     if USER_PLATE and Path(USER_PLATE).exists():
+        src = USER_PLATE
+    else:
+        path, _name = current_plate()
+        if path is not None:
+            src = str(path)
+    if src:
         try:
-            return cover(Image.open(USER_PLATE), w, h)
+            st = os.stat(src)
+            key = (src, st.st_size, st.st_mtime_ns, w, h)
+            hit = _BASE_CACHE.get(key)
+            if hit is not None:
+                return hit
+            img = cover(Image.open(src), w, h)
+            # One entry is all that is ever needed: a switch replaces it.
+            _BASE_CACHE = {key: img}
+            return img
         except Exception:
-            pass        # broken upload: fall back rather than 500 the whole page
+            pass        # broken/unreadable plate: fall back rather than 500
     return live_view(w, h)
 
 
@@ -187,14 +280,26 @@ def render(scene, live=True, size=(W, H), slot=0, strength=10, base=None):
             base = grade.grade(base_img.convert("RGB"), slot, strength).convert("RGBA")
     else:
         base = Image.new("RGBA", size, (24, 27, 31, 255))
-    layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-
+    # 每个 node 单独合成（v3.50 修正）。
+    #
+    # 为什么不能全画在同一层上：PIL 的 ImageDraw 在 RGBA 上是**覆盖**，
+    # 不是混合。往同一层连画两个 (0,0,0,77) 的矩形，结果是 (0,0,0,77) ——
+    # 第二块完全"消失"，alpha 没有累积。
+    #
+    # 后果很严重：这个仿真器**一直在低报层叠效果**。C_BG 和 C_CELL 都是
+    # 30% 黑，真机上"行底板叠在条带背景上"会变成 51% 黑（肉眼可见的硬边色块），
+    # 而仿真器渲染出来两块一模一样 —— 于是我们照着仿真器说"看着没问题"。
+    # 用户第一次上机就看到了那些边缘。
+    #
+    # 现在每个 node 画到自己的一层再 alpha_composite，层叠关系与真机一致。
+    out = base.convert("RGBA")
     for n in scene.get("nodes", []):
         x, y, w, h = n["x"], n["y"], n["w"], n["h"]
         r, g, b, a = n["c"]
         if w <= 0 or h <= 0:
             continue
+        layer = Image.new("RGBA", size, (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
         box = [round(x), round(y), round(x + w - 1), round(y + h - 1)]
         if n["k"] == 1:                       # GEN_Panel
             d.rectangle(box, fill=(r, g, b, a))
@@ -212,8 +317,9 @@ def render(scene, live=True, size=(W, H), slot=0, strength=10, base=None):
                 tx = x - tb[0]
             ty = y + (h - th) / 2 - tb[1]
             d.text((tx, ty), text, font=f, fill=(r, g, b, a))
+        out = Image.alpha_composite(out, layer)
 
-    return Image.alpha_composite(base, layer).convert("RGB")
+    return out.convert("RGB")
 
 
 def save_png(scene, out, slot=0, strength=10):
