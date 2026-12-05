@@ -97,3 +97,33 @@ v3.46 把自定义槽从「全局 3 槽 + 独立组」改成「每条 look 自�
 母体 look **不存进槽里**，由 id 的下标反解 —— 存两份必然会有一天不同步。
 
 `scene.menu.custom_saves[18]` 是每条 look 存了几个 v（状态，不是模型）。
+
+## 日志：出问题先看 `sim/build/server.log`
+
+窗口自己没了、页面卡住、点了没反应、图片不出 —— 这些在浏览器里长得一模一样，
+原因却可能天差地别。所以服务器把**事件**写进 `sim/build/server.log`
+（`build/` 已在 `.gitignore` 里，不入库），页面里也能读：
+
+```bash
+curl "http://127.0.0.1:8900/log?tail=200"     # 同一份文件，不用翻目录
+```
+
+**不记每个请求** —— 页面每 90 ms 轮询一次 `/scene`，逐条记会把真正的故障埋掉。
+记的是：非 2xx、超过 1 s 的慢请求、改状态的动作（上传底图 / LUT 重载 / 换底图 /
+`catalog_count` / overlay reset）、以及进程生死。
+
+进程怎么没的，日志里能分开：
+
+| 日志里看到 | 真相 |
+|---|---|
+| `evicted` + `process exit` | 被新实例优雅接管（正常） |
+| `evicted`，没有 `process exit` | 收到 shutdown 后又被强杀；本会话的后台任务被回收也一样 |
+| `Fatal Python error: Segmentation fault` + 栈 | 真崩溃（C 层），栈就在下一行 |
+| `start` 之后什么都没有 | 被外部强杀，连退出钩子都没机会跑 |
+
+段错误靠 `faulthandler` 抓（DLL 是 28 万字节的原生代码，一个野指针就够了，
+Python 的异常钩子根本看不到）；线程静默死亡靠 `threading.excepthook` 抓
+—— 底图预取线程死掉原本是**完全没有症状**的，只有图一直不出来。
+
+文件超过 2 MiB 时在**启动**时轮转成 `server.1.log`。只在启动时轮转：
+运行中改名会把 `faulthandler` 手里的句柄挪走，最需要那份栈的时候它会在另一个文件里。

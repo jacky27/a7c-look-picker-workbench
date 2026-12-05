@@ -7,6 +7,8 @@ clock advance go through sim/build/a7c_sim.dll, which contains the shipping
 src/look_ui.c and src/look_menu.c compiled with A7C_SIM. So what you poke at is
 the real state machine and the real draw code -- not a JavaScript re-model of it.
 """
+import atexit
+import faulthandler
 import hashlib
 import io
 import json
@@ -16,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -24,6 +27,123 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from simlib import Sim, DLL  # noqa: E402
 import grade as grade_mod  # noqa: E402
+
+# ── 日志：出问题时唯一的证据来源 ───────────────────────────────────────────
+#
+# 要回答的是"谁、什么时候、做了什么、报了什么错"，而不是让人重放一次现场。
+# 这类故障在浏览器里长得一模一样，原因却可能天差地别：
+#
+#   窗口自己消失      -> 被新实例接管 / 被强杀 / C 层段错误
+#   页面卡住不刷新    -> /scene 变慢 / 拿到了锁却没释放 / 换成另一份 checkout
+#   点击没反应        -> 请求 400 / 浮层没收到 touch / 前端脚本抛异常
+#   图片不出          -> 预取线程死了（默认是静默死亡，什么都看不到）
+#
+# 落在 sim/build/server.log（build/ 已在 .gitignore 里，不入库）。
+#
+# **只写事件，不写每个请求。** 页面每 90 ms 轮询一次 /scene，逐条记会让真正的
+# 故障淹没在几千行噪音里。规则：非 2xx 记、慢请求记、改状态的动作记、
+# 进程生死必记，其余不记。
+LOG = HERE / "build" / "server.log"
+LOG_MAX = 2 * 1024 * 1024       # 2 MiB，只在启动时轮转（理由见 _rotate_log）
+_log_lock = threading.Lock()
+_crash_fh = None
+
+
+def _log(level, msg):
+    """One line, flushed to disk immediately.
+
+    Flushed because the case worth reading is the process dying: a buffered
+    line that never reaches the file is the same as no line at all. Opening
+    per call is slower than holding a handle, but it is atomic enough across
+    threads and it survives a hard kill.
+    """
+    try:
+        now = time.time()
+        stamp = "%s.%03d" % (
+            time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+            int((now % 1) * 1000))
+        line = f"{stamp} [{os.getpid()}] {level:<5} {msg}\n"
+        with _log_lock:
+            LOG.parent.mkdir(parents=True, exist_ok=True)
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(line)
+    except (OSError, ValueError):
+        pass                      # logging must never be the reason it dies
+
+
+def _log_exc(where, exc=None):
+    """A full traceback, one log line per frame.
+
+    Split rather than dumped as one blob: it stays greppable, and a rotation
+    or a truncated write can no longer tear the middle out of a stack.
+    """
+    exc = exc or sys.exc_info()
+    if not exc or not exc[0]:
+        return
+    _log("ERROR", f"{where}: {exc[0].__name__}: {exc[1]}")
+    for chunk in traceback.format_exception(*exc):
+        for ln in chunk.rstrip().splitlines():
+            _log("ERROR", "    " + ln)
+
+
+def _rotate_log():
+    """Keep exactly one previous file, and only ever at startup.
+
+    Mid-run rotation would rename the file out from under faulthandler's open
+    handle, so the next crash traceback would land in the rotated copy -- i.e.
+    exactly when you need it, it is in the wrong file.
+    """
+    try:
+        if LOG.exists() and LOG.stat().st_size > LOG_MAX:
+            old = LOG.with_name("server.1.log")
+            if old.exists():
+                old.unlink()
+            LOG.replace(old)
+            LOG.touch()           # 空文件比"文件不存在"好读：GET /log 不会说没有日志
+    except OSError:
+        pass
+
+
+def _install_crash_hooks():
+    """Three ways this process can stop, all of them recorded.
+
+    * faulthandler -- C-level fault. The DLL is 280 KB of native overlay code;
+      one bad pointer and the process is gone with no Python exception at all.
+    * sys.excepthook -- an exception escaping main().
+    * threading.excepthook -- a worker thread dying. Silent by default: the
+      plate prefetch thread can die and the page simply never gets its images.
+    """
+    global _crash_fh
+    try:
+        _crash_fh = open(LOG, "a", encoding="utf-8", buffering=1)
+        faulthandler.enable(file=_crash_fh, all_threads=True)
+    except OSError:
+        pass
+
+    def _hook(tp, val, tb):
+        _log_exc("uncaught in main", (tp, val, tb))
+        _log("ERROR", "process exit after uncaught exception")
+        sys.__excepthook__(tp, val, tb)      # keep the console behaviour
+
+    def _thread_hook(args):
+        if args.exc_type is SystemExit:
+            return
+        name = getattr(args.thread, "name", "?")
+        _log_exc(f"thread {name} died",
+                 (args.exc_type, args.exc_value, args.exc_traceback))
+
+    sys.excepthook = _hook
+    threading.excepthook = _thread_hook
+
+
+def tail_log(n=200):
+    """Last n lines, for GET /log and for pasting into a bug report."""
+    try:
+        lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return f"(no log at {LOG})"
+    return "\n".join(lines[-max(1, n):])
+
 
 # 8900, not 8899: this repo was split out of the main project, whose own
 # simulator still defaults to 8899. Both listening on the same port means the
@@ -34,7 +154,17 @@ import grade as grade_mod  # noqa: E402
 HOST, PORT = "127.0.0.1", 8900
 TICK_MS = 16
 
-_sim = Sim()
+# Hooks 必须在 Sim() 之前装上：加载 DLL 是整个进程里最容易炸的一步
+# （缺 zig 产物、DLL 半截、导出符号对不上），失败时留在控制台的
+# traceback 会随窗口一起消失，日志才是唯一留存。
+_rotate_log()
+_install_crash_hooks()
+_log("INFO", f"module load, python {sys.version.split()[0]} on {sys.platform}")
+try:
+    _sim = Sim()
+except BaseException:
+    _log_exc("Sim() failed -- cannot load " + str(DLL))
+    raise
 _lock = threading.Lock()
 _last_real = time.monotonic()
 
@@ -221,11 +351,19 @@ def prefetch_plates():
     import render
 
     def work():
+        failed = 0
         for slot in range(0, 19):
             try:
                 plate(slot, "jpg")
             except Exception:
-                pass
+                failed += 1
+                # 第一次失败要留栈（通常是底图被换掉、文件读不到），
+                # 后面 18 次同样的错就不必再刷一遍。
+                if failed == 1:
+                    _log_exc(f"prefetch slot {slot} failed")
+        if failed:
+            _log("WARN", f"prefetch: {failed}/19 plates failed; those looks "
+                         f"will be slow or blank")
 
     t = threading.Thread(target=work, name="plate-prefetch", daemon=True)
     t.start()
@@ -355,6 +493,15 @@ def build_status(force=False):
         # Never let a freshness probe take the server down. A missing zig, an
         # unreadable tree -- all of it only means "cannot tell".
         pass
+    # 只在状态翻转时记一行。这个函数每 2 s 被 /scene 调一次，逐次记就是刷屏；
+    # 而"刚变成 stale"这一刻正是"我改了代码怎么没生效"的起点。
+    prev = _build_cache[1]
+    if prev is not None and prev.get("stale") != status["stale"]:
+        if status["stale"]:
+            _log("WARN", f"source went stale: {status['newest']} is newer than "
+                         f"the loaded DLL -- rebuild needed")
+        else:
+            _log("INFO", "source fresh again (DLL newer than sources)")
     _build_cache[0], _build_cache[1] = now, status
     return status
 
@@ -472,6 +619,14 @@ class Handler(BaseHTTPRequestHandler):
         propagates, because a failure to build the body is a real bug.
         """
         data = body.encode("utf-8") if isinstance(body, str) else body
+        # 这里记，因为这是唯一一个所有响应都会经过的点：状态码和耗时都在手边。
+        # 慢阈值取 1 s —— 页面轮询 90 ms 一次，超过 1 s 就是真的卡了，
+        # 而不是"这台机器有点慢"。
+        elapsed = time.monotonic() - getattr(self, "_t0", time.monotonic())
+        if code >= 400:
+            _log("WARN", f"HTTP {code} {self.command} {self.path}")
+        elif elapsed > 1.0:
+            _log("WARN", f"slow {elapsed * 1000:.0f} ms {self.command} {self.path}")
         try:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -484,6 +639,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        self._t0 = time.monotonic()
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send(200, (HERE / "sim.html").read_bytes(), "text/html; charset=utf-8")
@@ -501,10 +657,20 @@ class Handler(BaseHTTPRequestHandler):
                 advance()
                 body = json.dumps(scene_payload())
             self._send(200, body, "application/json; charset=utf-8")
+        elif path == "/log":
+            # 日志走 HTTP 也读得到，省得为了看几行去翻目录。
+            # 只绑 127.0.0.1，本来就不是对外服务。
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                n = int(q.get("tail", ["200"])[0])
+            except (TypeError, ValueError):
+                n = 200
+            self._send(200, tail_log(min(max(n, 1), 5000)), "text/plain; charset=utf-8")
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_POST(self):
+        self._t0 = time.monotonic()
         path = urlparse(self.path).path
         if path == "/shutdown":
             # Ask this instance to step aside so a newer one can bind.
@@ -519,6 +685,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-Sim-Evict") != "1":
                 self._send(403, "no", "text/plain; charset=utf-8")
                 return
+            _log("INFO", f"evicted: POST /shutdown from {self.client_address[0]}")
             self._send(200, '{"bye":true}', "application/json; charset=utf-8")
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
@@ -530,8 +697,13 @@ class Handler(BaseHTTPRequestHandler):
                     info = load_user_plate(body.get("image", ""), body.get("name", ""))
                     _plate_stamp[0] += 1
                     info["stamp"] = _plate_stamp[0]
+                # 上传换的是整个画面的底，之后所有 18 档都跟着变 —— 值得一行。
+                _log("INFO", f"upload plate {info.get('name')!r} "
+                             f"{info.get('width')}x{info.get('height')}")
                 self._send(200, json.dumps(info), "application/json; charset=utf-8")
             except Exception as exc:
+                # 这里是"用户点了上传、图片没换"，最需要解释的一类失败。
+                _log_exc(f"upload failed ({n} B body)")
                 self._send(400, json.dumps({"error": str(exc)}), "application/json; charset=utf-8")
             return
         if path == "/lut/reload":
@@ -541,6 +713,7 @@ class Handler(BaseHTTPRequestHandler):
                 with _plates_lock:
                     _plates.clear()
                 prefetch_plates()
+            _log("INFO", f"lut reload, stamp {_lut_stamp[0]}")
             self._send(200, json.dumps({"ok": True, "stamp": _lut_stamp[0]}),
                        "application/json; charset=utf-8")
             return
@@ -552,6 +725,7 @@ class Handler(BaseHTTPRequestHandler):
                 with _plates_lock:
                     _plates.clear()
                 prefetch_plates()
+            _log("INFO", f"plate reset to built-in, stamp {_plate_stamp[0]}")
             self._send(200, json.dumps({"ok": True, "stamp": _plate_stamp[0]}),
                        "application/json; charset=utf-8")
             return
@@ -567,6 +741,7 @@ class Handler(BaseHTTPRequestHandler):
             prefetch_plates()
             with _lock:
                 body = json.dumps(scene_payload())
+            _log("INFO", f"plate -> {render.plate_index() + 1}/{render.plate_count()}")
             self._send(200, body, "application/json; charset=utf-8")
             return
         if path == "/kernel/catalog":
@@ -586,6 +761,9 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 _sim._d.sim_set_catalog_count(want)
                 body = json.dumps(scene_payload())
+            # 这一条改的是"内核会不会拒绝"，之后画面可能再也不动 —— 必须留痕。
+            _log("INFO", f"kernel catalog_count -> {want}"
+                         + ("  (0 = every slot will be refused)" if want == 0 else ""))
             self._send(200, body, "application/json; charset=utf-8")
             return
         if path != "/event":
@@ -602,8 +780,13 @@ class Handler(BaseHTTPRequestHandler):
                     advance()
                 handle_event(ev)
                 body = json.dumps(scene_payload())
+            # pause/resume 每次切标签页都来一发，记了就是噪音；reset 是"重来"，
+            # 之后所有读数都从零起，不知道这件事会把后面的日志全读歪。
+            if ev.get("type") == "reset":
+                _log("INFO", "overlay reset (virtual clock back to 0)")
             self._send(200, body, "application/json; charset=utf-8")
         except Exception as exc:                     # surface it in the page
+            _log_exc(f"event {self.path} failed")
             self._send(400, json.dumps({"error": str(exc)}), "application/json; charset=utf-8")
 
 
@@ -696,6 +879,7 @@ def _ask_to_quit(port, timeout=5.0):
 
 def _kill(pid):
     try:
+        _log("INFO", f"hard-killing pid {pid} (it did not step aside)")
         if sys.platform == "win32":
             subprocess.run(["taskkill", "/PID", str(pid), "/F"],
                            capture_output=True, timeout=5)
@@ -703,6 +887,7 @@ def _kill(pid):
             os.kill(pid, 15)
         return True
     except Exception:
+        _log_exc(f"could not kill pid {pid}")
         return False
 
 
@@ -722,6 +907,7 @@ def _evict(port, verbose=True):
     if not running:
         return True
     if root and Path(root) != HERE.parent:
+        _log("WARN", f"port {port} serves another checkout ({root}); not touching it")
         print(f"port {port} is served by a DIFFERENT checkout, not touching it:", file=sys.stderr)
         print(f"  it   = {root}", file=sys.stderr)
         print(f"  this = {HERE.parent}", file=sys.stderr)
@@ -730,12 +916,14 @@ def _evict(port, verbose=True):
 
     # Graceful first: the old instance exits 0, so nothing reports a crash.
     if _ask_to_quit(port):
+        _log("INFO", f"previous instance on {port} stepped aside")
         if verbose:
             print(f"previous instance on port {port} stepped aside")
         return True
 
     pids = _pids_on_port(port)
     if not pids:
+        _log("ERROR", f"port {port} busy but no PID found; stop it manually")
         print(f"port {port} is busy but its PID was not found; stop it manually",
               file=sys.stderr)
         return False
@@ -746,7 +934,9 @@ def _evict(port, verbose=True):
     for _ in range(60):
         time.sleep(0.1)
         if not _already_serving(port, timeout=0.2)[0]:
+            _log("INFO", f"port {port} released by force")
             return True
+    _log("ERROR", f"port {port} still busy after kill attempts")
     return False
 
 
@@ -763,12 +953,25 @@ def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     url = f"http://{HOST}:{port}/"
 
+    # 进程的几条死法在这份日志里各有指纹，混不起来：
+    #
+    #   evicted + process exit, 无栈   -> 被新实例接管（最良性的一种）
+    #   evicted, 无 exit, 无栈         -> 拿到 shutdown 后又被强杀；
+    #                                     **本会话的后台任务被回收也会是这样**
+    #                                     （实测：窗口关了、端口也放了，但
+    #                                     atexit 没来得及跑）
+    #   无 evicted, 有栈                -> 真崩溃，栈就在下面几行
+    #   什么都没有                      -> 被外部强杀，连 atexit 都没跑
+    _log("INFO", f"=== start on {HOST}:{port}  pid {os.getpid()} ===")
+    atexit.register(lambda: _log("INFO", "process exit (normal path reached)"))
+
     # A previous instance on this port is taken over rather than reused: it
     # still has the OLD DLL mapped, so reusing it means every rebuild silently
     # does nothing. _evict() handles both cases -- same checkout gets replaced,
     # a different checkout is left alone and we refuse to start.
     running, root = _already_serving(port)
     if running and root and Path(root) != HERE.parent:
+        _log("WARN", f"refused: port {port} serves another checkout ({root})")
         print(f"simulator already running on {port}, but it serves a DIFFERENT checkout:")
         print(f"  it   = {root}")
         print(f"  this = {HERE.parent}")
@@ -777,11 +980,13 @@ def main():
         return 2
 
     if not _evict(port):
+        _log("ERROR", f"could not take port {port}; giving up")
         return 2
 
     try:
         srv = ThreadingHTTPServer((HOST, port), Handler)
     except OSError as exc:
+        _log("ERROR", f"cannot bind {HOST}:{port} -> {exc}")
         print(f"cannot bind {HOST}:{port} -> {exc}", file=sys.stderr)
         print("another program is using that port; try: python sim/server.py 8901", file=sys.stderr)
         return 2
@@ -795,7 +1000,14 @@ def main():
         print(f"  source : {st['origin']}")
     if st["newest"]:
         print(f"  newest : {st['newest']}  {_stamp(st['newest_mtime'])}")
+    # 启动横幅同时进日志：出事之后要能说出"当时加载的是哪一版"，而窗口已经关了。
+    _log("INFO", f"serving {HERE.parent}")
+    _log("INFO", "dll " + (f"{DLL.name} {DLL.stat().st_size} B sha {_dll_digest(DLL)}"
+                           if DLL.exists() else "MISSING"))
+    _log("INFO", f"source {st['origin'] or '?'}, newest {st['newest'] or '?'}")
     if st["stale"]:
+        _log("WARN", "STALE: source is newer than the loaded DLL -- "
+                     "everything served is the PREVIOUS build")
         print("")
         print("  !! STALE -- the source is newer than the DLL that is loaded.")
         print("     Everything you see from here runs the PREVIOUS build, so an")
@@ -808,6 +1020,7 @@ def main():
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
+        _log("INFO", "Ctrl+C")
         print("\nbye")
     finally:
         srv.server_close()
