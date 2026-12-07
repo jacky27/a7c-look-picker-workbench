@@ -1,0 +1,14 @@
+# 可选依赖
+#
+# 只有需要跑浏览器端到端冒烟（sim/check_page.py）时才装：
+#
+#     python -m pip install playwright
+#     python -m playwright install chromium
+#
+# 编译仿真 DLL 还需要一个 x86-64 C 编译器，最省事的是：
+#
+#     python -m pip install ziglang
+#
+# 这两个都不是运行仿真器的必需品：只要 sim/build/a7c_sim.dll 已存在，
+# server.py + Pillow 就能跑起来。
+playwright>=1.40

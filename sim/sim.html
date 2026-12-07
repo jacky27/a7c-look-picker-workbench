@@ -1,0 +1,1835 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%273%27 fill=%27%23ea6a1c%27/%3E%3C/svg%3E">
+<title>α7C LOOK Picker — 主机仿真器</title>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#141920; --line:#232b35; --fg:#e6ecf2; --muted:#8b97a6;
+    --accent:#ea6a1c;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:radial-gradient(1200px 700px at 30% -10%,#1a2028,#08090b 70%);
+       color:var(--fg);font:14px/1.5 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+       display:flex;flex-direction:column;min-height:100%;overflow:hidden}
+  header{flex:0 0 auto;padding:8px 16px;border-bottom:1px solid var(--line);display:flex;gap:14px;
+         align-items:baseline;flex-wrap:wrap}
+  header h1{font-size:14px;margin:0;font-weight:600;letter-spacing:.02em}
+  header .tag{font-size:12px;color:var(--muted)}
+  /* Left camera, right panel -- always side by side.
+   *
+   * One stage, 4:3, holding both halves.
+   *
+   * The page used to be a bare flex row: the camera at its natural size and the
+   * aside floating next to it at a fixed 290 px, with no relationship between
+   * the two. Everything was sized in absolute pixels, so the aside kept its
+   * width while the camera shrank and the proportion drifted with the window.
+   *
+   * Now there is a single stage box locked to 4:3 (the body's framebuffer is
+   * 640x480, and the whole point of this page is that ratio). The stage is
+   * sized to whatever fits the viewport, and inside it:
+   *
+   *   camera  flex 1        -- takes whatever is left
+   *   aside   flex 0 0 26%  -- proportional, so it never squeezes the camera
+   *
+   * The aside's cards then split its height evenly (see aside > .card), which
+   * is what stops one card from pushing the others out of the box. */
+  .stage{border-radius:16px;border:1px solid #232a32;background:#0b0e12;
+         box-shadow:0 30px 80px -30px #000, inset 0 1px 0 #2a323b;
+         padding:12px;display:flex;flex-direction:column;gap:10px;
+         aspect-ratio:16/10;
+         /* Height budget = viewport minus header (about 44) minus main's own
+            padding (8 top + 10 bottom). Sizing to 100vh-88 used to leave a gap;
+            this fills the space it actually has. */
+         width:min(97vw, calc((100vh - 62px) * 16 / 10));
+         max-height:calc(100vh - 62px);margin:0 auto;min-height:0}
+
+  /* Operations run across the top, in one row, instead of occupying a whole
+   * card in the right column. They are the things you touch first and least
+   * often, so they belong above the two things you read -- not competing with
+   * them for vertical space.
+   *
+   * No flex-wrap: wrapping is what let 一键运行 fall onto a second line and
+   * stretch to full width, which read as two unrelated bars. One row, fixed
+   * height, buttons at their natural size, and the error strip (when it has
+   * something to say) takes the space to their right rather than pushing them
+   * around. */
+  .topbar{flex:0 0 auto;display:flex;align-items:center;gap:7px;flex-wrap:nowrap;
+          height:50px;padding:0 10px;border-radius:10px;background:#10151b;
+          border:1px solid #1d252e;position:relative;overflow:hidden}
+  .topbar button{padding:0 16px;height:34px;font-size:12.5px;border-radius:8px;
+                 min-width:0;flex:0 0 auto;line-height:1}
+  .topbar button.auto{width:auto;margin-left:auto}
+  .topbar .badge{flex:0 0 auto;font-size:11px}
+  /* Errors live in a strip at the bottom of the stage.
+   *
+   * They used to sit inside the top bar, where the message was clipped to one
+   * ellipsised line -- a compile failure is the one case where you need the
+   * whole text, not a preview of it. Here it spans the full width, wraps, and
+   * scrolls after a few lines, so a stack trace is readable without covering
+   * the camera. Hidden entirely when there is nothing wrong, so it costs no
+   * space in the normal case. */
+  .errbar{display:none;flex:0 0 auto;max-height:88px;overflow-y:auto;
+          margin-top:2px;padding:7px 11px;border-radius:9px;
+          font:11.5px/1.65 ui-monospace,Consolas,Menlo,monospace;
+          color:#f0c0ac;background:#241310;border:1px solid #6a2c1c;
+          white-space:pre-wrap;word-break:break-word}
+  .errbar.show{display:block}
+  .errbar b{color:#ffd9c8;font-weight:600}
+  .errbar .dim{color:#b07a62}
+
+  /* ---- folder picker ---- */
+  /* A real dialog rather than a native <input webkitdirectory>: that only
+     yields the files inside a folder, never the absolute path, so it cannot
+     feed a --from argument. Here the server lists directories and the click
+     sends a path it can actually use. */
+  .modal{display:none;position:fixed;inset:0;background:#000a;z-index:50;
+         align-items:center;justify-content:center;padding:20px}
+  .modal.show{display:flex}
+  .mcard{width:min(560px,94vw);max-height:min(620px,88vh);display:flex;
+         flex-direction:column;background:#10151b;border:1px solid #2a333d;
+         border-radius:12px;box-shadow:0 30px 80px -20px #000;overflow:hidden}
+  .mhead{display:flex;align-items:center;justify-content:space-between;
+         padding:11px 14px;border-bottom:1px solid #1d252e;font-size:13px;color:#cfd8e2}
+  .mclose{background:none;border:0;color:#7d8894;font-size:15px;cursor:pointer;
+          padding:2px 6px;border-radius:5px;line-height:1}
+  .mclose:hover{background:#1d252e;color:#cfd8e2}
+  .mpath{padding:8px 14px;font:11px ui-monospace,Consolas,monospace;color:#8b98a5;
+         background:#0b0f14;border-bottom:1px solid #1d252e;
+         overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;
+         text-align:left}
+  .mlist{flex:1 1 auto;overflow-y:auto;min-height:120px;padding:4px}
+  /* Shortcut chips above the list. The picker opens in the home folder, and
+     /Volumes is not under it -- an external drive would otherwise need the
+     user to climb to / first, which nobody discovers by accident. */
+  .mchap{display:flex;gap:4px;flex-wrap:wrap;padding:6px 10px 4px;
+         border-bottom:1px solid #1d252e}
+  .chap{background:#161d25;border:1px solid #2a333d;color:#9aa6b2;font-size:11px;
+        padding:3px 9px;border-radius:12px;cursor:pointer;
+        transition:border-color .12s,color .12s}
+  .chap:hover{border-color:var(--accent);color:#e6ecf2}
+  .mrow{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:6px;
+        cursor:pointer;font-size:12px;color:#b6c2cf}
+  .mrow:hover{background:#182029}
+  .mrow .ico{flex:0 0 13px;color:#6b7784;font-size:11px}
+  .mrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mrow .tag{flex:0 0 auto;font-size:10px;color:#8fcf9f;background:#12200f;
+             border:1px solid #2a5a37;border-radius:4px;padding:0 5px}
+  .mrow.proj{color:#cfe8d6}
+  .mrow.dis{opacity:.45;cursor:default}
+  .mempty{padding:16px;text-align:center;color:#5a6572;font-size:11.5px}
+  .mfoot{display:flex;gap:6px;align-items:center;padding:9px 12px;
+         border-top:1px solid #1d252e;background:#0d1218}
+  .mnote{padding:0 14px 10px;font-size:10.5px;color:#5f6a76}
+  /* The source-path controls live here too, hidden until 源码 is pressed. They
+   * are the same class of thing as the buttons -- setup you touch once -- and
+   * giving them a permanent card meant the right column needed three rows for
+   * what the sketch asks to be two. */
+  .topbar button.ghost{background:#161d25;border-color:#242e39;color:#8e9aa6}
+  .topbar button.ghost:hover:not(:disabled){border-color:#3a4756;color:#cfd8e2}
+  .topbar .topinput{flex:1 1 200px;min-width:120px;height:26px;margin:0;
+                    padding:0 8px;font-size:11px}
+  .topbar .badge.on{color:#8fcf9f;border-color:#2a5a37;background:#12200f}
+  .stagerow{flex:1 1 auto;display:flex;gap:12px;align-items:stretch;min-height:0}
+  /* Fixed split, not "whatever is left over". The camera takes 70% and the
+   * column 30%, and neither is allowed to grow or shrink: flex-grow 0 with a
+   * percentage basis. Percentage rather than px so the split holds at any
+   * stage size, which is the whole reason the stage is aspect-locked.
+   *
+   * The two cards in the column then split its height 42/58 by the same rule.
+   * A grid, because two rows of a fixed ratio is exactly what grid does and
+   * flex would need two more properties to say the same thing. */
+  .stagerow>.body{flex:0 0 70%;min-width:0;display:flex;flex-direction:column;
+                  justify-content:center}
+  .stagerow>aside{flex:0 0 30%;min-width:240px;display:grid;
+                  grid-template-rows:44fr 26fr 30fr;gap:9px;min-height:0}
+  .stagerow>aside>.card{min-height:0;overflow:hidden;display:flex;flex-direction:column}
+  .stagerow>aside>.card.grow{overflow:hidden}
+  .stage>.body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;
+               justify-content:center}
+  /* 29% keeps the camera at roughly 70% of the width. At 26% the preset card's
+     two-column sliders got cramped; at 33% the camera started to look narrow
+     and letterboxed. This is the point where both halves still read cleanly. */
+  .stage>aside{flex:0 0 29%;min-width:248px;max-width:360px}
+
+  /* Top-aligned, not centred. Centring left a band of empty space between the
+   * header and the stage whenever the window was taller than the stage, and it
+   * moved as the window resized -- the layout looked like it was floating. The
+   * stage now hangs from the top, so the distance to the header is fixed
+   * (padding only) and does not change with viewport height. */
+  main{display:flex;padding:8px 14px 10px;justify-content:center;flex:1;
+       min-height:0;overflow:hidden;align-items:flex-start}
+
+  /* ---- camera body ---- */
+  .body{position:relative;border-radius:22px;padding:16px 24px 20px;
+        background:linear-gradient(160deg,#2a2e33,#15181b 55%,#0f1214);
+        box-shadow:0 24px 60px -20px #000, inset 0 1px 0 #3a4046, inset 0 -2px 6px #000;
+        border:1px solid #2b3138;max-width:100%}
+  .body .brand{position:absolute;top:7px;left:26px;font-size:10px;letter-spacing:.34em;
+        color:#5d666f;font-weight:600}
+  .body .model{position:absolute;top:6px;right:26px;font-size:10px;letter-spacing:.18em;
+        color:#4d555d}
+  .body .grip{position:absolute;right:8px;top:26%;width:10px;height:52%;border-radius:6px;
+        background:repeating-linear-gradient(#22282e,#22282e 3px,#1a1f24 3px,#1a1f24 6px)}
+  .bezel{border-radius:12px;padding:10px;background:linear-gradient(#0a0b0d,#050607);
+        box-shadow:inset 0 0 0 1px #2a3037, inset 0 3px 12px #000}
+
+  /* 4:3, matching the body's 640x480 framebuffer at 1.5x. Capped by both a
+     fixed max size and the viewport, so a small window shrinks the camera
+     instead of pushing the aside off the right edge. The canvas inside is
+     stretched by CSS and the pointer math divides by the real rect, so the
+     touch coordinates stay correct at any size. */
+  /* The screen fills its half of the stage. It no longer computes its own size
+     from the viewport: the stage already did that, and a second calculation
+     meant the two could disagree and push the bezel past the card edge. */
+  .screen{position:relative;width:100%;
+          aspect-ratio:4/3;height:auto;
+          border-radius:4px;overflow:hidden;
+          background:#000;cursor:crosshair;touch-action:none}
+  .screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+  /* screen glare + scanlines */
+  .glare{position:absolute;inset:0;pointer-events:none;
+         background:linear-gradient(122deg,rgba(255,255,255,.11) 0%,rgba(255,255,255,.03) 26%,
+                    rgba(255,255,255,0) 46%);mix-blend-mode:screen}
+  .scanline{position:absolute;inset:0;pointer-events:none;opacity:.05;
+         background:repeating-linear-gradient(0deg,#000 0 1px,transparent 1px 3px)}
+
+  /* boot overlay */
+  .boot{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;gap:14px;color:#cfd7de;z-index:5}
+  .boot.hide{display:none}
+  .boot .title{font-size:13px;letter-spacing:.28em;color:#7d8792}
+  .boot .bar{width:300px;height:3px;background:#1b2128;border-radius:2px;overflow:hidden}
+  .boot .bar i{display:block;height:100%;width:0;background:var(--accent);
+        transition:width .18s linear}
+  .boot .phase{font-size:12.5px;color:#9aa5b1;min-height:20px;text-align:center;
+        font-variant-numeric:tabular-nums}
+  .boot .hint{font-size:11.5px;color:#5f6973;max-width:430px;text-align:center;line-height:1.7}
+
+  /* ---- side panel ---- */
+  aside{display:flex;flex-direction:column;gap:9px;min-height:0;overflow-y:auto;
+        overflow-x:hidden;scrollbar-width:thin}
+  /* Cards share the aside's height in proportion to their content weight,
+   * instead of each taking whatever it needs. Without this the preset card
+   * (eight sliders) grew past the stage and scrolled the operation and look
+   * cards out of view. flex-basis 0 + flex-grow means "share the space by
+   * weight"; min-height 0 is what lets a card actually shrink. */
+  aside>.card{flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
+  aside>.card.grow{flex:1 1 0;min-height:0;overflow-y:auto}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:10px 12px}
+  .card h2{font-size:11.5px;margin:0 0 9px;color:var(--muted);font-weight:600;
+        letter-spacing:.1em;display:flex;justify-content:space-between}
+  dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:13px}
+  dt{color:var(--muted)}
+  dd{margin:0;font-variant-numeric:tabular-nums}
+  .accent{color:var(--accent)}
+  button{background:#1c232c;color:var(--fg);border:1px solid #2c3641;border-radius:8px;
+        padding:9px 12px;font:inherit;cursor:pointer;transition:background .12s,border-color .12s}
+  button:hover:not(:disabled){border-color:#3d4a5a;background:#222b36}
+  button:disabled{opacity:.42;cursor:not-allowed}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#1b1005;font-weight:700}
+  button.primary:hover:not(:disabled){background:#f5792a;border-color:#f5792a}
+  button.primary.held{background:#c2530f;border-color:#c2530f;box-shadow:0 0 0 2px #c2530f55}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .row > button{flex:1;min-width:92px}
+  code{background:#0d1218;padding:1px 5px;border-radius:4px;font-size:11.5px;color:#c8d3df}
+  .log{font:11.5px/1.7 Consolas,monospace;color:#9fb0c0;max-height:120px;overflow:auto;
+       white-space:pre-wrap}
+  .kv{display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0}
+
+  /* ---- project source card ---- */
+  .srcinput{width:100%;margin-top:2px;padding:7px 9px;border-radius:7px;
+       background:#0d1218;border:1px solid #2a333d;color:var(--fg);
+       font:12px/1.4 ui-monospace,Consolas,monospace}
+  .srcinput:focus{outline:none;border-color:var(--accent)}
+  .srcinput::placeholder{color:#55606c}
+  .srcinput:disabled{opacity:.55}
+  .srcnote{margin-top:7px;font-size:11.5px;color:#6d7883;line-height:1.6}
+  .srcnote.bad{color:#e8a06a}
+  .srcnote.ok{color:#8fcf9f}
+  .badge.busy{color:#ffcf9a;border-color:#4a331a;background:#241a10}
+
+  /* ---- grading preset card ---- */
+  /* One column, one slider per row, each row full width.
+   *
+   * Two columns was a reaction to the eight-slider version being too tall. With
+   * six it fits fine in one column, and a single column is the right call here:
+   * the sliders are the whole content of the card, they read top to bottom in
+   * the same order as 微调 on the body, and a full-width track gives each value
+   * about twice the pixels per step. Two narrow columns made 1 unit of
+   * contrast roughly 8 px of travel -- too coarse to feel a click.
+   */
+  .psliders{display:flex;flex-direction:column;gap:7px;margin-top:6px}
+  .pslider{display:grid;grid-template-columns:48px 1fr 28px;align-items:center;gap:7px}
+  .pslider label{font-size:11.5px;color:#9aa6b2;white-space:nowrap}
+  .pslider input[type=range]{width:100%;height:16px;margin:0;accent-color:var(--accent);
+       min-width:0}
+  .pslider .val{font:11px ui-monospace,Consolas,monospace;color:#cfd8e2;text-align:right}
+  .pslider.changed label{color:var(--accent)}
+  .pslider.changed .val{color:var(--accent)}
+  select.srcinput{cursor:pointer;padding:5px 7px}
+  .mono{font:11px ui-monospace,Consolas,monospace;color:#9fb0c0}
+
+  /* Toggle switch in the card header. A bare checkbox would be misaligned with
+     the 11.5 px h2 text; this is 30x16 so it sits on the baseline without
+     growing the header. */
+  .switch{position:relative;display:inline-flex;width:30px;height:16px;cursor:pointer;
+          flex:0 0 auto;margin-left:auto}
+  .switch input{position:absolute;opacity:0;width:0;height:0}
+  .switch i{position:absolute;inset:0;border-radius:8px;background:#232b34;
+            border:1px solid #333d48;transition:background .15s,border-color .15s}
+  .switch i::after{content:"";position:absolute;top:1.5px;left:2px;width:11px;height:11px;
+            border-radius:50%;background:#8b97a3;transition:transform .15s,background .15s}
+  .switch input:checked + i{background:#c2530f;border-color:#c2530f}
+  .switch input:checked + i::after{transform:translateX(13px);background:#fff}
+  /* Dim the sliders when the switch is off -- they are inert, and a live-looking
+     control that does nothing is exactly what this page keeps trying to avoid. */
+  .psliders.off{opacity:.38;pointer-events:none}
+
+  button.auto{background:#17321f;border-color:#2a5a37;color:#a8dcb8;width:100%}
+  button.auto:hover:not(:disabled){border-color:#3d7a4c;color:#c8f0d4}
+  button.auto.on{background:#c2530f;border-color:#c2530f;color:#fff}
+
+  /* ---- preset library ---- */
+  .prow{display:flex;gap:5px;align-items:center}
+  .pfoot{display:flex;align-items:center;justify-content:space-between;margin-top:6px;
+         gap:6px}
+  button.mini{padding:4px 9px;font-size:11.5px;border-radius:7px;min-width:0;flex:0 0 auto}
+  .plist{margin-top:6px;display:flex;flex-direction:column;gap:3px;overflow-y:auto;
+         flex:1 1 0;min-height:0}
+  .pitem{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;
+         background:#141a21;border:1px solid #222b34;cursor:pointer;font-size:11.5px}
+  .pitem:hover{border-color:#3a4756}
+  .pitem.on{border-color:var(--accent);background:#241a12}
+  /* A dot rather than a background change for "loaded": the row also needs to
+   * stay readable when it is the active one, and an orange left marker reads
+   * as selection without competing with the LUT/param text. */
+  .pitem .dot{flex:0 0 5px;width:5px;height:5px;border-radius:50%;background:#39434e}
+  .pitem.on .dot{background:var(--accent)}
+  .pitem .nm{flex:1;color:#cfd8e2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pitem .sm{font:10px ui-monospace,Consolas,monospace;color:#6b7784;flex:0 0 auto}
+  .pitem .sm.luts{color:#8f9fc0}
+  .pempty{color:#5a6572;font-size:11.5px;padding:10px 2px;line-height:1.6}
+  button.mini.danger{background:#2a1512;border-color:#5a2a20;color:#d99a8a}
+  button.mini.danger:hover:not(:disabled){border-color:#8a3a28;color:#f0b5a2}
+
+  /* ---- viewfinder material ---- */
+  /* Thumbnails, not a dropdown: the whole point of keeping several photos is
+     choosing by eye, and a filename tells you nothing about what the frame
+     looks like. Fixed 56 px tiles in a scrolling row so the card keeps one
+     height whether there are two photos or twenty. */
+  .mgrid{display:flex;gap:5px;overflow-x:auto;overflow-y:hidden;padding-bottom:2px;
+         flex:1 1 auto;min-height:0;align-items:center}
+  .mthumb{flex:0 0 auto;width:56px;height:42px;border-radius:5px;overflow:hidden;
+          border:1px solid #2a333d;cursor:pointer;background:#0d1218;position:relative}
+  .mthumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .mthumb.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .mthumb .chk{position:absolute;right:2px;top:2px;width:9px;height:9px;border-radius:50%;
+               background:var(--accent);display:none}
+  .mthumb.on .chk{display:block}
+  .mempty{color:#5a6572;font-size:11px;padding:2px}
+
+  input[type=file]{position:absolute;width:1px;height:1px;opacity:0;
+                   pointer-events:none;margin:0;padding:0;border:0}
+
+  /* Import / export / delete as one row of equal thirds.
+   *
+   * They are a set -- the three things you do to a preset that is not being
+   * used -- so they get one shape and one height rather than a dashed drop
+   * zone next to two buttons. Icons only appear where they add meaning:
+   * the arrow shows direction, which 导入/导出 words alone make you read twice. */
+  .iox{display:flex;gap:5px;margin-top:6px}
+  .ioxbtn{flex:1 1 0;min-width:0;display:flex;align-items:center;justify-content:center;
+       gap:4px;height:26px;padding:0 6px;border-radius:6px;font-size:11.5px;
+       background:#161d25;border:1px solid #2a333d;color:#a9b6c3;cursor:pointer;
+       transition:border-color .12s,color .12s,background .12s;white-space:nowrap}
+  .ioxbtn:hover:not(:disabled){border-color:#4a5866;color:#e6ecf2}
+  .ioxbtn:disabled{opacity:.4;cursor:default}
+  .ioxbtn.danger{color:#b58a80;flex:0 0 auto;padding:0 9px}
+  .ioxbtn.danger:hover:not(:disabled){border-color:#7a3320;color:#e8a06a;background:#1d1412}
+  .ioxbtn.busy{opacity:.55;pointer-events:none}
+  .ioxbtn.done{border-color:#2a5a37;color:#8fcf9f;background:#101d15}
+  .ioxbtn.bad{border-color:#7a3320;color:#e8a06a;background:#231410}
+  .ioxbtn svg{flex:0 0 auto;opacity:.85}
+  .ioxbtn input{display:none}
+  .kv span{color:var(--muted)}
+  .kv b{font-variant-numeric:tabular-nums}
+  .badge{font-size:11px;padding:1px 7px;border-radius:10px;background:#1f2a33;color:#8fa0b0}
+  .badge.on{background:#2a2016;color:var(--accent)}
+  .badge.bad{background:#2a1614;color:#d9584b}
+  .warnbox{font-size:12px;color:#b9a07a;background:#1d1811;border:1px solid #3a2f1e;
+        border-radius:8px;padding:8px 10px;margin-top:8px;display:none}
+  .warnbox.show{display:block}
+  .frozen{filter:saturate(.15) brightness(.55) contrast(1.4)}
+  /* ---- grading preset card ---- */
+  /* One column, one slider per row, each row full width.
+   *
+   * Two columns was a reaction to the eight-slider version being too tall. With
+   * six it fits fine in one column, and a single column is the right call here:
+   * the sliders are the whole content of the card, they read top to bottom in
+   * the same order as 微调 on the body, and a full-width track gives each value
+   * about twice the pixels per step. Two narrow columns made 1 unit of
+   * contrast roughly 8 px of travel -- too coarse to feel a click.
+   */
+  .psliders{display:flex;flex-direction:column;gap:7px;margin-top:6px}
+  .pslider{display:grid;grid-template-columns:48px 1fr 28px;align-items:center;gap:7px}
+  .pslider label{font-size:11.5px;color:#9aa6b2;white-space:nowrap}
+  .pslider input[type=range]{width:100%;height:16px;margin:0;accent-color:var(--accent);
+       min-width:0}
+  .pslider .val{font:11px ui-monospace,Consolas,monospace;color:#cfd8e2;text-align:right}
+  .pslider.changed label{color:var(--accent)}
+  .pslider.changed .val{color:var(--accent)}
+  select.srcinput{cursor:pointer;padding:5px 7px}
+  .mono{font:11px ui-monospace,Consolas,monospace;color:#9fb0c0}
+
+  /* Toggle switch in the card header. A bare checkbox would be misaligned with
+     the 11.5 px h2 text; this is 30x16 so it sits on the baseline without
+     growing the header. */
+  .switch{position:relative;display:inline-flex;width:30px;height:16px;cursor:pointer;
+          flex:0 0 auto;margin-left:auto}
+  .switch input{position:absolute;opacity:0;width:0;height:0}
+  .switch i{position:absolute;inset:0;border-radius:8px;background:#232b34;
+            border:1px solid #333d48;transition:background .15s,border-color .15s}
+  .switch i::after{content:"";position:absolute;top:1.5px;left:2px;width:11px;height:11px;
+            border-radius:50%;background:#8b97a3;transition:transform .15s,background .15s}
+  .switch input:checked + i{background:#c2530f;border-color:#c2530f}
+  .switch input:checked + i::after{transform:translateX(13px);background:#fff}
+  /* Dim the sliders when the switch is off -- they are inert, and a live-looking
+     control that does nothing is exactly what this page keeps trying to avoid. */
+  .psliders.off{opacity:.38;pointer-events:none}
+
+  button.auto{background:#17321f;border-color:#2a5a37;color:#a8dcb8;width:100%}
+  button.auto:hover:not(:disabled){border-color:#3d7a4c;color:#c8f0d4}
+  button.auto.on{background:#c2530f;border-color:#c2530f;color:#fff}
+
+  /* ---- preset library ---- */
+  .prow{display:flex;gap:5px;align-items:center}
+  .pfoot{display:flex;align-items:center;justify-content:space-between;margin-top:6px;
+         gap:6px}
+  button.mini{padding:4px 9px;font-size:11.5px;border-radius:7px;min-width:0;flex:0 0 auto}
+  .plist{margin-top:6px;display:flex;flex-direction:column;gap:3px;overflow-y:auto;
+         flex:1 1 0;min-height:0}
+  .pitem{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;
+         background:#141a21;border:1px solid #222b34;cursor:pointer;font-size:11.5px}
+  .pitem:hover{border-color:#3a4756}
+  .pitem.on{border-color:var(--accent);background:#241a12}
+  /* A dot rather than a background change for "loaded": the row also needs to
+   * stay readable when it is the active one, and an orange left marker reads
+   * as selection without competing with the LUT/param text. */
+  .pitem .dot{flex:0 0 5px;width:5px;height:5px;border-radius:50%;background:#39434e}
+  .pitem.on .dot{background:var(--accent)}
+  .pitem .nm{flex:1;color:#cfd8e2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pitem .sm{font:10px ui-monospace,Consolas,monospace;color:#6b7784;flex:0 0 auto}
+  .pitem .sm.luts{color:#8f9fc0}
+  .pempty{color:#5a6572;font-size:11.5px;padding:10px 2px;line-height:1.6}
+  button.mini.danger{background:#2a1512;border-color:#5a2a20;color:#d99a8a}
+  button.mini.danger:hover:not(:disabled){border-color:#8a3a28;color:#f0b5a2}
+
+  /* ---- viewfinder material ---- */
+  /* Thumbnails, not a dropdown: the whole point of keeping several photos is
+     choosing by eye, and a filename tells you nothing about what the frame
+     looks like. Fixed 56 px tiles in a scrolling row so the card keeps one
+     height whether there are two photos or twenty. */
+  .mgrid{display:flex;gap:5px;overflow-x:auto;overflow-y:hidden;padding-bottom:2px;
+         flex:1 1 auto;min-height:0;align-items:center}
+  .mthumb{flex:0 0 auto;width:56px;height:42px;border-radius:5px;overflow:hidden;
+          border:1px solid #2a333d;cursor:pointer;background:#0d1218;position:relative}
+  .mthumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .mthumb.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .mthumb .chk{position:absolute;right:2px;top:2px;width:9px;height:9px;border-radius:50%;
+               background:var(--accent);display:none}
+  .mthumb.on .chk{display:block}
+  .mempty{color:#5a6572;font-size:11px;padding:2px}
+
+  input[type=file]{position:absolute;width:1px;height:1px;opacity:0;
+                   pointer-events:none;margin:0;padding:0;border:0}
+
+  /* Import / export / delete as one row of equal thirds.
+   *
+   * They are a set -- the three things you do to a preset that is not being
+   * used -- so they get one shape and one height rather than a dashed drop
+   * zone next to two buttons. Icons only appear where they add meaning:
+   * the arrow shows direction, which 导入/导出 words alone make you read twice. */
+  .iox{display:flex;gap:5px;margin-top:6px}
+  .ioxbtn{flex:1 1 0;min-width:0;display:flex;align-items:center;justify-content:center;
+       gap:4px;height:26px;padding:0 6px;border-radius:6px;font-size:11.5px;
+       background:#161d25;border:1px solid #2a333d;color:#a9b6c3;cursor:pointer;
+       transition:border-color .12s,color .12s,background .12s;white-space:nowrap}
+  .ioxbtn:hover:not(:disabled){border-color:#4a5866;color:#e6ecf2}
+  .ioxbtn:disabled{opacity:.4;cursor:default}
+  .ioxbtn.danger{color:#b58a80;flex:0 0 auto;padding:0 9px}
+  .ioxbtn.danger:hover:not(:disabled){border-color:#7a3320;color:#e8a06a;background:#1d1412}
+  .ioxbtn.busy{opacity:.55;pointer-events:none}
+  .ioxbtn.done{border-color:#2a5a37;color:#8fcf9f;background:#101d15}
+  .ioxbtn.bad{border-color:#7a3320;color:#e8a06a;background:#231410}
+  .ioxbtn svg{flex:0 0 auto;opacity:.85}
+  .ioxbtn input{display:none}
+  .kv span{color:var(--muted)}
+  .kv b{font-variant-numeric:tabular-nums}
+  .badge{font-size:11px;padding:1px 7px;border-radius:10px;background:#1f2a33;color:#8fa0b0}
+  .badge.on{background:#2a2016;color:var(--accent)}
+  .badge.bad{background:#2a1614;color:#d9584b}
+  .warnbox{font-size:12px;color:#b9a07a;background:#1d1811;border:1px solid #3a2f1e;
+        border-radius:8px;padding:8px 10px;margin-top:8px;display:none}
+  .warnbox.show{display:block}
+  .frozen{filter:saturate(.15) brightness(.55) contrast(1.4)}
+</style>
+</head>
+<body>
+<header>
+  <h1>α7C LOOK Picker 主机 Ui 仿真器</h1>
+  <span class="tag">浮层与状态机 = <code>src/look_ui.c</code> + <code>src/look_menu.c</code> 原样编译；
+     成像变色由 <code>sim/grade.py</code> 近似（内核 LUT 跑不了）</span>
+</header>
+
+<main>
+ <div class="stage">
+  <div class="topbar">
+    <span class="badge" id="phaseBadge">booting</span>
+    <button id="btnShutter">半按快门</button>
+    <button id="btnTouch" disabled>轻触屏幕</button>
+    <button id="btnMenu" disabled>长按 MENU</button>
+    <button id="btnReset">重启</button>
+    <button id="btnSrc" class="ghost" title="配置主项目源码路径">源码</button>
+    <button id="btnBrowse" class="ghost" style="display:none" title="打开文件夹选择">浏览…</button>
+    <button id="btnSrcGo" class="ghost" style="display:none">重建</button>
+    <input type="text" id="srcPath" class="topinput" spellcheck="false"
+           autocomplete="off" placeholder="主项目路径" style="display:none">
+    <span class="badge" id="srcState" style="display:none">未配置</span>
+    <button id="btnRefreshView" class="ghost" title="重新取一帧（不会自动刷新）">刷新画面</button>
+    <button id="btnAuto" class="auto">一键运行</button>
+  </div>
+  <div class="stagerow">
+  <div class="body" id="cam">
+    <div class="brand">SONY</div>
+    <div class="model">ILCE-7C · FW 2.00</div>
+    <div class="grip"></div>
+    <div class="bezel">
+      <div class="screen" id="screen">
+        <canvas id="cvLive" width="1280" height="960"></canvas>
+        <canvas id="cvLook" width="1280" height="960"></canvas>
+        <canvas id="cvUI" width="1280" height="960"></canvas>
+        <div class="scanline"></div>
+        <div class="glare"></div>
+        <div class="boot" id="boot">
+          <div class="title">ILCE-7C</div>
+          <div class="bar"><i id="bootBar"></i></div>
+          <div class="phase" id="bootPhase">开机…</div>
+          <div class="hint">真机冷启动要等 30 s – 1 min：这段时间 <code>zvc-boot.sh</code> 正在换 loader、
+            装载浮层，按 MENU 或戳屏幕容易把整机冻死。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside>
+    <div class="card">
+      <h2>调色 <span id="pState" class="badge">关</span>
+        <label class="switch" title="开启后滑块才生效"><input type="checkbox" id="pOn"><i></i></label>
+      </h2>
+      <div id="pSliders" class="psliders"></div>
+      <div class="pfoot">
+        <button id="pReset" class="mini">重置</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>取景素材 <span id="mCount" class="badge">0</span></h2>
+      <div class="mgrid" id="mGrid"></div>
+      <div class="iox">
+        <label class="ioxbtn" for="fMedia" id="fMediaLbl">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3l3 3M3 11v2h10v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          上传
+        </label>
+        <input type="file" id="fMedia" accept=".jpg,.jpeg,.png,.webp" multiple>
+        <button class="ioxbtn danger" id="mDel">删除</button>
+      </div>
+    </div>
+    <div class="card grow">
+      <h2>预设库 <span id="pCount" class="badge">0</span></h2>
+      <div class="plist" id="pGrid"></div>
+      <div class="prow" style="margin-top:6px">
+        <input type="text" id="pName" class="srcinput" style="flex:1;margin-top:0"
+               placeholder="保存当前调色为…" spellcheck="false">
+        <button id="pSave" class="mini primary">存</button>
+      </div>
+      <div class="iox">
+        <label class="ioxbtn" for="fLut" id="fLutLbl">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3l3 3M3 11v2h10v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          导入
+        </label>
+        <input type="file" id="fLut" accept=".cube,.json" multiple>
+        <button class="ioxbtn" id="pExport" title="导出为单个 .json（内含 LUT）">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 3v8m0 0l3-3m-3 3L5 8M3 13h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          导出
+        </button>
+        <button id="pDel" class="ioxbtn danger" title="删除选中的预设">删除</button>
+      </div>
+  </aside>
+  </div>
+  <div class="errbar" id="paintErr"></div>
+ </div>
+</main>
+
+<div class="modal" id="dirModal">
+  <div class="mcard">
+    <div class="mhead">
+      <span>选择主项目文件夹</span>
+      <button class="mclose" id="dirClose">✕</button>
+    </div>
+    <div class="mpath" id="dirPath">—</div>
+    <div class="mchap" id="dirChap"></div>
+    <div class="mlist" id="dirList"></div>
+    <div class="mfoot">
+      <button id="dirUp" class="mini">↑ 上一级</button>
+      <button id="dirHome" class="mini">主目录</button>
+      <span style="flex:1"></span>
+      <button id="dirPick" class="mini primary">选这个文件夹</button>
+    </div>
+    <div class="mnote" id="dirNote">只有含 <code>src/look_ui.c</code> 的文件夹可用，会标绿。</div>
+  </div>
+</div>
+
+<script>
+/* Catch anything that escapes, and say so on screen.
+ *
+ * A thrown exception during setup aborts the rest of the script, so every
+ * handler registered after it is simply never attached -- which presents as
+ * "the buttons do nothing", with no console open to explain it. That is the
+ * exact symptom a dead 源码 button gives. Capturing here turns it into a
+ * readable line instead of silence.
+ */
+addEventListener('error', e => {
+  const el = document.getElementById('paintErr');
+  if (!el) return;
+  el.classList.add('show');
+  el.textContent = 'JS 错误：' + (e.message || e.error) +
+    (e.filename ? `\n${e.filename.split('/').pop()}:${e.lineno}` : '');
+});
+addEventListener('unhandledrejection', e => {
+  const el = document.getElementById('paintErr');
+  if (!el) return;
+  el.classList.add('show');
+  el.textContent = '未处理的错误：' + ((e.reason && e.reason.message) || e.reason);
+});
+
+const $ = id => document.getElementById(id);
+const screenEl = $('screen');
+const cvLive = $('cvLive'), cvLook = $('cvLook'), cvUI = $('cvUI');
+const ctxLive = cvLive.getContext('2d'), ctxLook = cvLook.getContext('2d'),
+      ctxUI = cvUI.getContext('2d');
+
+let scene = null, down = false;
+let phase = 'boot';                 // boot | ready | shutter | live | frozen
+let lookSlot = 0, lookStrength = 10;
+
+/* ---------- boot sequence (mirrors the real 30 s – 1 min wait) ---------- */
+const BOOT_MS = 37000;              // zvc-boot.sh gets its turn ~37 s in
+const BOOT_SPEED = 12;              // compress into ~3 s of wall clock
+let bootT0 = performance.now();
+
+const CUR = {boot:0, ready:1, shutter:2, live:3};
+
+function setPhase(p){
+  phase = p;
+  const badge = $('phaseBadge');
+  badge.textContent = {boot:'booting', ready:'等快门', shutter:'触摸已激活',
+                       live:'就绪'}[p];
+  badge.className = 'badge' + (p === 'live' ? ' on' : '');
+  $('btnMenu').disabled = !(p === 'live');
+  $('btnShutter').disabled = !(p === 'ready');
+  $('btnTouch').disabled = !(p === 'shutter');
+  /* 一键运行 stays available in every phase: it waits for the phase it needs
+   * rather than making the user work out which step is next. Only the running
+   * state disables it, so a second click cannot start a second chain. */
+  $('btnAuto').disabled = autoRunning;
+  /* The per-phase hint line that used to live here is gone on request. The
+   * badge in the card header already names the phase, and the buttons enable
+   * in exactly that order -- the hint only repeated what they already said. */
+}
+
+function bootTick(){
+  if (phase !== 'boot') return;
+  const ms = (performance.now() - bootT0) * BOOT_SPEED;
+  const pct = Math.min(100, ms / BOOT_MS * 100);
+  $('bootBar').style.width = pct + '%';
+  $('bootPhase').textContent =
+    pct < 30 ? `开机自检… ${(ms/1000).toFixed(1)} s` :
+    pct < 88 ? `zvc-boot.sh 换 loader / 装浮层… ${(ms/1000).toFixed(1)} s` :
+               `浮层已装载 ${(ms/1000).toFixed(0)} s`;
+  if (ms >= BOOT_MS){
+    $('boot').classList.add('hide');
+    setPhase('ready');
+  }
+}
+
+/* ---------- image plates ---------- */
+let plateStamp = 0;
+const imgLive = new Image();
+imgLive.src = `/plate/0.jpg?t=0`;
+
+const gradeCache = new Map();       /* key: `${slot}:${stamp}:${adj}` */
+let imgLook = null;
+let lookAdj = '0,0,0,0,0';
+
+function reloadPlates(){
+  plateStamp = (scene && scene.plate && scene.plate.stamp) || plateStamp;
+  gradeCache.clear();
+  liveKey = lookKey = null;      /* the paint-skip keys must not survive a swap */
+  imgLook = null;
+  imgLive.onload = () => { drawLive(true); if (lookSlot > 0) loadLook(lookSlot); };
+  imgLive.src = `/plate/0.jpg?t=${plateStamp}`;
+  if (lookSlot > 0) loadLook(lookSlot);
+}
+
+function loadLook(slot){
+  /* Slot 0 still needs the fields: 微调 with 原色 must move the picture, or the
+     five rows look like dead controls. Before this, adj was sent only in the
+     packed word and the preview never changed -- the biggest gap between what
+     the page showed and what it claimed to show. */
+  const adj = lookAdj && lookAdj !== '0,0,0,0,0' ? `&adj=${lookAdj}` : '';
+  const key = `${slot}:${plateStamp}:${lookAdj}`;
+  if (gradeCache.has(key)){ imgLook = gradeCache.get(key); drawLook(true); return; }
+  const im = new Image();
+  im.onload = () => {
+    gradeCache.set(key, im);
+    if (`${slot}:${lookAdj}` === `${lookSlot}:${lookAdj}`) { imgLook = im; drawLook(true); }
+  };
+  im.src = `/plate/${slot}.jpg?t=${plateStamp}${adj}`;
+}
+
+/* Must match grade.strength_blend(): 1 -> 25 %, 10 -> 100 %.
+   A 1:0 mapping made the whole lower half of the slider look dead. */
+const STRENGTH_FLOOR = 0.25;
+function strengthBlend(st){
+  const v = Math.max(1, Math.min(10, st | 0));
+  return STRENGTH_FLOOR + (1 - STRENGTH_FLOOR) * (v - 1) / 9;
+}
+
+function drift(){
+  const t = performance.now() / 1000;
+  return [Math.sin(t * 0.7) * 1.6 + Math.sin(t * 1.9) * 0.7,
+          Math.cos(t * 0.53) * 1.3 + Math.cos(t * 2.3) * 0.5];
+}
+
+/* The viewfinder image is pushed into the canvas ONCE per change and then only
+ * translated. Drawing it every animation frame meant two 644x484 scaled bitmaps
+ * at 60 fps for a picture that had not changed, which is what made the page feel
+ * wedged. Nothing here depends on time except the handheld drift, and that is a
+ * 1-2 px shift, so it goes on the ELEMENT as a transform where the compositor
+ * handles it for free.
+ *
+ * `*Key` is what was last painted; when it still matches, the frame is skipped. */
+let liveKey = null, lookKey = null;
+
+function applyDrift(){
+  const s = screenEl.clientWidth ? screenEl.clientWidth / 640 : 1;
+  const [dx, dy] = drift();
+  const tf = `translate(${(dx * s).toFixed(2)}px, ${(dy * s).toFixed(2)}px)`;
+  cvLive.style.transform = tf;
+  cvLook.style.transform = tf;
+}
+
+function drawLive(force){
+  const key = imgLive.src + '|' + (imgLive.complete ? imgLive.naturalWidth : 0);
+  if (!force && key === liveKey) return;
+  ctxLive.setTransform(2,0,0,2,0,0);
+  ctxLive.fillStyle = '#000';
+  ctxLive.fillRect(0, 0, 640, 480);
+  if (imgLive.complete && imgLive.naturalWidth){
+    ctxLive.drawImage(imgLive, -2, -2, 644, 484);
+  }
+  liveKey = key;
+}
+
+function drawLook(force){
+  /* Alpha is baked in at paint time: the blend only changes while the slider
+   * moves or the phone is re-uploaded, so a per-frame globalAlpha write was
+   * pointless work. */
+  const key = `${lookSlot}|${plateStamp}|${imgLook ? imgLook.src : ''}|` +
+              `${lookAdj}|${strengthBlend(lookStrength).toFixed(4)}`;
+  if (!force && key === lookKey) return;
+
+  ctxLook.setTransform(2,0,0,2,0,0);
+  ctxLook.clearRect(0, 0, 640, 480);
+  lookKey = key;
+  if (!imgLook) return;
+  /* Two different relationships, and conflating them hid the fields entirely:
+       slot > 0        the look, mixed in at `strength`
+       slot == 0       no look, but 微调 still applies -- an opacity blend
+                       against nothing would erase it, so it is drawn whole. */
+  if (lookSlot === 0){
+    if (lookAdj === '0,0,0,0,0') return;
+    ctxLook.drawImage(imgLook, -2, -2, 644, 484);
+    return;
+  }
+  ctxLook.globalAlpha = strengthBlend(lookStrength);
+  ctxLook.drawImage(imgLook, -2, -2, 644, 484);
+  ctxLook.globalAlpha = 1;
+}
+
+/* ---------- overlay widgets (from the C scene) ---------- */
+function drawUI(){
+  if (!scene) return;
+  ctxUI.setTransform(2,0,0,2,0,0);
+  ctxUI.clearRect(0, 0, 640, 480);
+  ctxUI.textBaseline = 'middle';
+  for (const n of scene.nodes){
+    const [r,g,b,a] = n.c;
+    ctxUI.globalAlpha = a / 255;
+    if (n.k === 1){
+      ctxUI.fillStyle = `rgb(${r},${g},${b})`;
+      ctxUI.fillRect(n.x, n.y, n.w, n.h);
+    } else if (n.t){
+      ctxUI.fillStyle = `rgb(${r},${g},${b})`;
+      const fs = Math.max(11, Math.min(17, Math.round(n.h * 0.62)));
+      ctxUI.font = `${fs}px "Microsoft YaHei","PingFang SC",sans-serif`;
+      let tx = n.x;
+      if (n.w < 60){ const m = ctxUI.measureText(n.t); tx = n.x + (n.w - m.width) / 2; }
+      ctxUI.fillText(n.t, tx, n.y + n.h / 2 + 1);
+    }
+  }
+  ctxUI.globalAlpha = 1;
+}
+
+/* ---------- server sync ---------- */
+/* Responses can land out of order (90 ms polling + a POST in flight). A stale
+   scene would then overwrite a fresh one, which shows up as the slider readout
+   jumping backwards. The server stamps every payload with its virtual clock, so
+   anything older than what we already drew is simply dropped. */
+let lastClock = -1;
+
+function paint(s){
+  if (typeof s.clock === "number"){
+    if (s.clock + 1 < lastClock) return;     /* older than what we have */
+    lastClock = s.clock;
+  }
+  /* Fail fast and by name. Without this a missing field shows up twice removed
+   * from its cause -- e.g. "Cannot read properties of undefined" from deep in
+   * the drawing code, which is no help when the real answer is "this page is
+   * newer than the DLL that is serving it". */
+  if (!s || !s.menu || typeof s.menu.strength !== "number") {
+    throw new Error("scene 缺少 menu.strength —— 页面与 DLL 版本不一致"
+                    + "（服务端在跑旧构建？）");
+  }
+  if (typeof s.menu.mode !== "number") {
+    throw new Error("scene 缺少 menu.mode —— DLL 是旧构建，页面需要微调字段");
+  }
+
+  scene = s;
+  const next = s.slot < 0 ? 0 : s.slot;
+  /* 微调 changes the picture, so a field edit has to refetch -- the plate is
+     graded server-side. Keyed on the joined values, so dragging the slider
+     reuses an already-fetched frame instead of re-requesting on every pixel. */
+  const adjKey = (s.menu.adj || []).join(',');
+  if (next !== lookSlot || adjKey !== lookAdj){
+    lookSlot = next; lookAdj = adjKey; loadLook(next);
+  }
+  lookStrength = s.menu.strength;
+  drawUI(); drawLook();
+
+  /* No automatic refetch on a changed plate stamp.
+   *
+   * This used to reload every graded frame the moment the server reported a
+   * new stamp, which meant the viewfinder could repaint itself while you were
+   * looking at it -- exactly the thing that makes a colour comparison
+   * worthless, because you cannot tell your edit from a refresh. The stamp is
+   * still tracked; it just no longer acts on its own. Picking a photo or
+   * pressing 刷新画面 is what refetches. */
+  const p = s.plate || {};
+  if (p.stamp != null) plateStamp = Math.max(plateStamp, p.stamp);
+}
+
+/* Events must reach the camera in the order they happened.
+   Two independent fetches can arrive out of order, which turns a fast
+   down/up pair into "up then down" -- the tap is then silently lost or the
+   overlay stays in a pressed state. So everything is funneled through one
+   promise chain: the next request only starts after the previous one answered. */
+let sendChain = Promise.resolve();
+
+/* Every request gets a deadline. Without one, a wedged server leaves the fetch
+ * pending forever: the page keeps its last frame, the send chain stops moving,
+ * and taps pile up behind a promise that will never settle. A timeout turns
+ * that into a rejection the chain already knows how to handle. */
+function timedFetch(url, opts, ms){
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  return fetch(url, {...opts, signal: ac.signal})
+    .finally(() => clearTimeout(timer));
+}
+
+function post(ev){
+  sendChain = sendChain
+    .catch(() => {})
+    .then(async () => {
+      const r = await timedFetch('/event', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify(ev)}, 4000);
+      const s = await r.json();
+      if (s.error) console.error(s.error);
+      else { try{ paint(s); banner.clear(); }catch(e){ banner.show('paint', e); } }
+      return s;
+    })
+    /* One failed round trip must not poison the chain. Marking it lets the page
+     * say what is wrong instead of showing a frozen-but-plausible frame. */
+    .catch(err => { banner.show('link', err); return null; });
+  return sendChain;
+}
+
+let pollBusy = false;
+let pollFails = 0;
+let paintFails = 0;
+
+/* A paint failure used to be swallowed by the same catch that handles "server
+ * is restarting". Any bad payload -- an old DLL without a field this page now
+ * reads, say -- froze the canvas with no message: timers kept running, the
+ * picture stopped changing, nothing said why. That is indistinguishable from a
+ * hang. So network trouble and bad data are reported separately, both after
+ * enough evidence to not cry wolf during a restart. */
+const banner = {
+  shown: null,
+  show(kind, err){
+    const el = $('paintErr');
+    if (!el) return;
+    if (kind === 'paint'){
+      if (++paintFails < 2) return;
+    }
+    this.shown = kind;
+    el.classList.add('show');
+    el.innerHTML = kind === 'paint'
+      ? '<b>画面停止更新</b><br>读到的状态和这个页面不匹配。多半是浏览器缓存了旧页面，'
+        + '或者 8900 上跑着另一个旧进程。<br><b>先按 Ctrl+Shift+R 强刷</b>；'
+        + '不行就关掉控制台窗口重新启动。<br><span class="dim"></span>'
+      : '<b>与服务失联</b><br>点了没反应是因为请求没回来。看看启动服务的那个'
+        + '控制台窗口是否还在跑。<br><span class="dim"></span>';
+    const dim = el.querySelector('.dim');
+    if (dim) dim.textContent = String((err && err.message) || err || kind);
+  },
+  clear(){
+    const el = $('paintErr');
+    if (el) el.classList.remove('show');
+    paintFails = 0;
+    this.shown = null;
+  },
+};
+
+async function poll(){
+  if (pollBusy || phase === 'boot') return;
+  pollBusy = true;
+  let data = null;
+  try{
+    const r = await timedFetch('/scene', {}, 3000);
+    data = await r.json();
+  }catch(e){
+    /* One miss is a restart in progress. Three in a row means the server is
+     * really gone, and saying so beats a stale frame that looks live. A paint
+     * error is not overwritten here: that one needs a reload, not patience. */
+    if (++pollFails >= 3 && banner.shown !== 'paint') banner.show('link', e);
+  }
+  if (data){
+    pollFails = 0;
+    try{ paint(data); banner.clear(); }
+    catch(e){ banner.show('paint', e); }
+  }
+  pollBusy = false;
+}
+
+/* ---------- animation loop ---------- */
+function loop(){
+  bootTick(); drawLive(); drawLook();
+  applyDrift();        /* 1-2 px handheld shake, handled by the compositor */
+  requestAnimationFrame(loop);
+}
+/* ---------- viewfinder material ---------- *
+ * The photos the grade is judged against. Selection lives on the server
+ * (sim/media.py), so a reload -- or a restart of the dev loop after a source
+ * change -- comes back to the same photo with the same grading dialled in.
+ *
+ * Nothing here re-renders on a timer, and nothing re-fetches on focus. The
+ * only things that change the picture are: picking a thumbnail, changing a
+ * slider, or choosing a look. That is deliberate -- an auto-refreshing
+ * preview makes it impossible to tell whether a colour moved because of your
+ * edit or because the page decided to reload on its own.
+ */
+let mItems = [], mSelected = '', mBusy = false;
+
+async function loadMedia(){
+  try{
+    const r = await timedFetch('/media', {}, 8000);
+    const j = await r.json();
+    mItems = j.items || [];
+    mSelected = j.selected || '';
+    renderMedia();
+  }catch(e){}
+}
+
+function renderMedia(){
+  const host = $('mGrid');
+  host.innerHTML = '';
+  $('mCount').textContent = mItems.length;
+  $('mDel').disabled = mItems.length === 0 || !mSelected;
+
+  if (!mItems.length){
+    const d = document.createElement('div');
+    d.className = 'mempty';
+    d.textContent = '上传几张照片，调色时对照着看。';
+    host.appendChild(d);
+    return;
+  }
+  for (const it of mItems){
+    const t = document.createElement('div');
+    t.className = 'mthumb' + (it.id === mSelected ? ' on' : '');
+    t.title = it.name;
+    t.innerHTML = `<img src="/media/${encodeURIComponent(it.id)}.jpg?t=${it.mtime}"`
+                + ` alt="" loading="lazy"><span class="chk"></span>`;
+    t.onclick = async () => {
+      if (mBusy || it.id === mSelected) return;
+      mBusy = true;
+      try{
+        await timedFetch('/media/select', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({id: it.id})
+        }, 8000);
+        mSelected = it.id;
+        renderMedia();
+        await post({type:'tick'});       // repaint the viewfinder once
+      }finally{ mBusy = false; }
+    };
+    host.appendChild(t);
+  }
+}
+
+/* 刷新画面: force every graded frame to be fetched again.
+ *
+ * The cache key includes plateStamp and the local gradeCache is keyed on it
+ * too, so bumping both is enough -- no server round trip needed, and no new
+ * endpoint to keep in sync. This is the ONLY thing that refetches on demand,
+ * which is the point: the preview changes when you ask it to. */
+$('btnRefreshView').onclick = async () => {
+  plateStamp += 1;
+  gradeCache.clear();
+  imgLook = null;
+  await post({type:'tick'});
+  reloadPlates();
+  const b = $('btnRefreshView');
+  b.textContent = '已刷新';
+  setTimeout(() => { b.textContent = '刷新画面'; }, 1200);
+};
+
+$('fMedia').onchange = async e => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (!files.length) return;
+  const label = $('fMediaLbl');
+  const orig = label.innerHTML;
+  const failed = [];
+  for (let i = 0; i < files.length; i++){
+    const f = files[i];
+    label.className = 'ioxbtn busy';
+    label.textContent = `${i + 1}/${files.length} ${f.name}`;
+    try{
+      const dataUrl = await new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(fr.result);
+        fr.onerror = () => rej(new Error('读取失败'));
+        fr.readAsDataURL(f);
+      });
+      const b64 = String(dataUrl).split(',', 2)[1] || '';
+      const r = await timedFetch('/media/add', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({data: b64, name: f.name})
+      }, 120000);
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || '上传失败');
+    }catch(err){
+      failed.push(f.name);
+    }
+  }
+  label.className = failed.length ? 'ioxbtn bad' : 'ioxbtn done';
+  label.textContent = failed.length ? `失败 ${failed.length} 张` : `已上传 ${files.length} 张`;
+  await loadMedia();
+  await post({type:'tick'});
+  setTimeout(() => { label.className = 'ioxbtn'; label.innerHTML = orig; }, 2500);
+};
+
+$('mDel').onclick = async () => {
+  if (!mSelected) return;
+  const it = mItems.find(x => x.id === mSelected);
+  if (!confirm(`删除素材「${(it && it.name) || mSelected}」？`)) return;
+  try{
+    await timedFetch('/media/delete', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({id: mSelected})
+    }, 8000);
+    await loadMedia();
+    await post({type:'tick'});
+  }catch(e){}
+};
+
+loop();
+loadUpstream();
+loadMedia();
+loadPresets();
+setInterval(poll, 90);
+
+/* ---------- input ---------- */
+function pos(e){
+  const b = screenEl.getBoundingClientRect();
+  return {x: Math.round((e.clientX - b.left) / b.width * 640),
+          y: Math.round((e.clientY - b.top) / b.height * 480)};
+}
+const uiReady = () => phase === 'live';
+
+screenEl.addEventListener('pointerdown', e => {
+  if (!uiReady()) return;
+  screenEl.setPointerCapture(e.pointerId);
+  down = true; const p = pos(e); post({type:'down', ...p});
+});
+screenEl.addEventListener('pointermove', e => {
+  if (!down || !uiReady()) return;
+  const p = pos(e); post({type:'move', ...p});
+});
+screenEl.addEventListener('pointerup', e => {
+  if (!down) return;
+  down = false; const p = pos(e); post({type:'up', ...p});
+});
+screenEl.addEventListener('pointercancel', e => {
+  if (!down) return;
+  down = false; const p = pos(e); post({type:'up', ...p});
+});
+
+/* MENU: press and hold, mouse on the button or the M key.
+ *
+ * The label does NOT change while held. "长按 MENU" -> "MENU 按住中…" made the
+ * button widen and the whole row reflow under the cursor, so the thing you were
+ * pressing moved away from the pointer. State is carried by colour only, which
+ * costs no layout. */
+const bm = $('btnMenu');
+function menuDown(){
+  if (bm.disabled) return;
+  bm.classList.add('held');
+  post({type:'menu', down:true});
+}
+function menuUp(){
+  if (!bm.classList.contains('held')) return;
+  bm.classList.remove('held');
+  post({type:'menu', down:false});
+}
+bm.addEventListener('pointerdown', e => {
+  if (phase === 'boot'){                   /* still booting: nothing to press yet */
+    e.preventDefault(); e.stopPropagation();
+    return;                                 /* btnMenu is disabled; that is the cue */
+  }
+  e.preventDefault(); bm.setPointerCapture(e.pointerId); menuDown();
+});
+bm.addEventListener('pointerup', menuUp);
+bm.addEventListener('pointerleave', () => menuUp());
+addEventListener('pointerup', () => menuUp());
+addEventListener('keydown', e => {
+  if ((e.key === 'm' || e.key === 'M') && !e.repeat){
+    if (phase !== 'boot') menuDown();        /* ignored while booting, silently */
+  }
+});
+addEventListener('keyup', e => { if (e.key === 'm' || e.key === 'M') menuUp(); });
+
+
+$('btnShutter').onclick = () => { if (phase === 'ready') setPhase('shutter'); };
+$('btnTouch').onclick = () => { if (phase === 'shutter') setPhase('live'); };
+
+/* The plate uploader used to live here ("取景图片" card). Removed on request:
+ * the point of this page is the overlay UI, and swapping the base photo does
+ * not change anything about how the overlay itself behaves. The server still
+ * serves /plate/N.jpg and still honours /upload, so a picture can be dropped
+ * in without this page -- see sim/README.md. */
+
+/* ---------- project source: path + 刷新 ----------
+ *
+ * The path is whatever directory holds src/look_ui.c. Saving it makes the
+ * server write sim.local.json, so the next launch uses the same tree without
+ * anyone retyping a flag.
+ *
+ * 刷新 is the same operation without touching the path: recompile from
+ * whatever is configured and swap the library in the running server. The page
+ * is reloaded afterwards because the scene shape can change with the source --
+ * an older build has no `adj` array, say, and the previous paint() would throw
+ * on it.
+ */
+function srcBadge(text, cls){
+  const b = $('srcState');
+  b.textContent = text;
+  b.className = 'badge' + (cls ? ' ' + cls : '');
+}
+/* The source card is gone, so its long note line has nowhere to live. The
+ * state goes in the badge and the explanation in its tooltip -- same
+ * information, one row instead of three. */
+/* Put text in the bottom strip. Kept as one function so every failure path
+ * looks the same and none of them can accidentally leave a stale message up. */
+function showErrBar(html){
+  const el = $('paintErr');
+  if (!el) return;
+  el.innerHTML = String(html)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br>');
+  el.classList.add('show');
+}
+
+function clearErrBar(){
+  const el = $('paintErr');
+  if (!el) return;
+  el.classList.remove('show');
+  el.innerHTML = '';
+}
+
+function srcNote(text, cls){
+  const b = $('srcState');
+  b.title = String(text).replace(/<[^>]+>/g, '');
+  b.className = 'badge' + (cls === 'ok' ? ' on' : cls === 'bad' ? ' bad' : '');
+}
+
+async function loadUpstream(){
+  try{
+    const r = await timedFetch('/upstream', {}, 4000);
+    const u = await r.json();
+    if (document.activeElement !== $('srcPath'))
+      $('srcPath').value = u.configured || '';
+    if (u.configured && u.valid){
+      srcBadge('已配置', 'on');
+      srcNote(`当前读取 <code>${u.active || u.configured}</code>`, 'ok');
+    }else if (u.configured){
+      srcBadge('路径失效', 'bad');
+      srcNote('配置的目录里找不到 <code>src/look_ui.c</code>。改一下路径或移到正确位置。', 'bad');
+    }else{
+      srcBadge('未配置', '');
+      srcNote('还没设置主项目路径。填上面那栏，点「应用并重建」。', '');
+    }
+    return u;
+  }catch(e){
+    srcBadge('读不到', 'bad');
+    return null;
+  }
+}
+
+let rebuilding = false;
+async function doRebuild(upstream){
+  if (rebuilding) return;
+  rebuilding = true;
+  const btns = [$('btnSrcGo')];
+  btns.forEach(b => { b.disabled = true; });
+  srcBadge('编译中…', 'busy');
+  srcNote('正在重新编译 <code>look_ui.c</code>，这一步要几秒。');
+  try{
+    const r = await timedFetch('/rebuild', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({upstream: upstream || ''})
+    }, 200000);
+    const info = await r.json();
+    if (info.ok){
+      srcBadge('已更新', 'on');
+      clearErrBar();
+      srcNote(`编译完成（${(info.size/1024).toFixed(0)} KB，${info.digest}）。`
+              + '页面即将刷新。', 'ok');
+      // Reload rather than repaint: a new source can change the scene shape,
+      // and a full load is the only way to be sure nothing is left over.
+      setTimeout(() => location.reload(), 700);
+    }else{
+      srcBadge('编译失败', 'bad');
+      /* The whole log goes to the strip at the bottom, not four lines into a
+       * tooltip. A compiler error is exactly the case where the useful line is
+       * rarely the last one -- it is usually the first "error:" with its file
+       * and line, followed by context. The badge is only a flag; the text has
+       * to be somewhere it can be read and copied. */
+      showErrBar('<b>编译失败</b> — 没有换成新代码，仍在跑旧版本。\n' + (info.log || '—'));
+      srcNote('编译失败，鼠标悬停看原因', 'bad');
+      console.error(info.log);
+    }
+  }catch(err){
+    srcBadge('请求失败', 'bad');
+    srcNote('构建请求没回来：' + (err.message || err), 'bad');
+  }finally{
+    rebuilding = false;
+    btns.forEach(b => { b.disabled = false; });
+  }
+}
+
+/* 源码 toggles the path row in and out of the top bar. 重建 does what the
+ * two old buttons did, without needing the path to be visible: with the row
+ * open it saves whatever is typed, with it closed it rebuilds from the saved
+ * path. One button, and the visible row is the only thing that changes. */
+$('btnSrc').onclick = () => {
+  const on = $('srcPath').style.display === 'none';
+  for (const id of ['srcPath', 'srcState', 'btnBrowse', 'btnSrcGo'])
+    $(id).style.display = on ? '' : 'none';
+  $('btnSrc').classList.toggle('ghost', !on);
+  if (on) $('srcPath').focus();
+};
+/* ---------- folder picker ----------
+ *
+ * The server lists directories; clicking one descends, and 选这个文件夹 sends
+ * that absolute path to the rebuild. This is the only way to make "click to
+ * load a folder" work in a browser: a page cannot read a local path itself,
+ * so the choosing has to happen where the filesystem actually is.
+ *
+ * Directories holding src/look_ui.c are marked green and the footer button
+ * refuses anything else -- picking a wrong folder and only finding out from a
+ * compile error three seconds later is the long way round.
+ */
+
+function dirRow(label, opts){
+  const o = opts || {};
+  const r = document.createElement('div');
+  r.className = 'mrow' + (o.proj ? ' proj' : '') + (o.disabled ? ' dis' : '');
+  r.innerHTML = `<span class="ico">${o.icon || ''}</span>`
+              + `<span class="nm">${escapeHtml(label)}</span>`
+              + (o.proj ? '<span class="tag">项目</span>' : '');
+  // addEventListener, not onclick: one handler, no chance of a later
+  // assignment silently replacing it, and no exception if o.act is missing.
+  if (typeof o.act === 'function') r.addEventListener('click', o.act);
+  return r;
+}
+
+let dirCur = '', dirParent = '', dirPickable = false, dirLoading = false;
+
+async function dirLoad(dir){
+  if (dirLoading) return;
+  dirLoading = true;
+  const host = $('dirList');
+  host.innerHTML = '<div class="mempty">读取中…</div>';
+  try{
+    const r = await timedFetch('/browse?dir=' + encodeURIComponent(dir || ''), {}, 15000);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+
+    dirCur = j.dir || '';
+    dirParent = j.parent || '';
+    dirPickable = j.is_project === true;
+
+    $('dirPath').textContent = dirCur || '—';
+    $('dirPath').title = dirCur;
+    $('dirPick').disabled = !dirPickable;
+    $('dirUp').disabled = !j.parent;
+
+    host.innerHTML = '';
+
+    if (j.error){
+      host.appendChild(dirRow('读取失败：' + j.error, {icon:'!'}));
+    }
+    if (j.parent){
+      host.appendChild(dirRow('..', {
+        icon: '↑',
+        act: () => dirLoad(j.parent),
+      }));
+    }
+    // Quick jumps. Without these the picker opens in the home folder and an
+    // external volume is simply not reachable without going up to / first.
+    const chap = $('dirChap');
+    chap.innerHTML = '';
+    for (const L of (j.links || [])){
+      const b = document.createElement('button');
+      b.className = 'chap';
+      b.textContent = L.name;
+      b.title = L.path;
+      b.addEventListener('click', () => dirLoad(L.path));
+      chap.appendChild(b);
+    }
+
+    const items = j.items || [];
+    if (!items.length && !j.error){
+      const d = document.createElement('div');
+      d.className = 'mempty';
+      d.textContent = '这里没有子文件夹。';
+      host.appendChild(d);
+    }
+    for (const it of items){
+      host.appendChild(dirRow(it.name, {
+        icon: '▸',
+        proj: it.project,
+        act: () => dirLoad(it.path),
+      }));
+    }
+    $('dirNote').textContent = dirPickable
+      ? '✔ 这个文件夹里有 src/look_ui.c，可以选。'
+      : '只有含 src/look_ui.c 的文件夹可用（标绿）。';
+  }catch(err){
+    dirPickable = false;
+    $('dirPick').disabled = true;
+    host.innerHTML = '';
+    host.appendChild(dirRow('读取失败：' + (err.message || err), {icon:'!'}));
+  }finally{
+    dirLoading = false;
+  }
+}
+
+$('btnBrowse').onclick = () => {
+  $('dirModal').classList.add('show');
+  // Start where the current path points, so re-picking does not mean walking
+  // down from home again every time.
+  const cur = $('srcPath').value.trim();
+  dirLoad(cur || '');
+};
+$('dirClose').onclick = () => $('dirModal').classList.remove('show');
+$('dirModal').onclick = e => {
+  if (e.target === $('dirModal')) $('dirModal').classList.remove('show');
+};
+$('dirUp').onclick = () => {
+  // Use the parent the server reported, not one computed here: the page does
+  // not get to know how paths join, and an external volume has a different
+  // shape from a home directory.
+  if (dirParent) dirLoad(dirParent);
+};
+$('dirHome').onclick = () => dirLoad('');
+$('dirPick').onclick = () => {
+  if (!dirPickable) return;
+  $('srcPath').value = dirCur;
+  $('dirModal').classList.remove('show');
+  doRebuild(dirCur);          /* picking a folder means "use this one" */
+};
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('dirModal').classList.contains('show'))
+    $('dirModal').classList.remove('show');
+});
+
+$('btnSrcGo').onclick = () => {
+  const p = $('srcPath').value.trim();
+  if ($('srcPath').style.display !== 'none' && !p){
+    srcNote('先填一个路径。', 'bad'); $('srcPath').focus(); return;
+  }
+  doRebuild(p);
+};
+$('srcPath').addEventListener('keydown', e => {
+  if (e.key === 'Enter') $('btnSrcGo').click();
+});
+
+/* ---------- grading presets ----------
+ *
+ * Two sources of colour, stacked in this order (server side):
+ *   camera look (slot + strength)  ->  user preset
+ * and inside the preset:  .cube  ->  sliders
+ *
+ * The sliders are host-only. Nothing here is packed into the kernel word, so a
+ * preset never changes what the camera would do -- it only changes what this
+ * page shows. That separation is the point: you can build a look here without
+ * any risk to the body.
+ *
+ * Dragging sends an ad-hoc parameter set (no name), which applies without
+ * touching disk. "保存预设" is the only action that writes a file.
+ */
+let pFields = null, pDefaults = null, pValues = null, pLut = '', pActive = '';
+
+function pBadge(text, cls){
+  const b = $('pState');
+  b.textContent = text;
+  b.className = 'badge' + (cls ? ' ' + cls : '');
+}
+
+function buildSliders(spec, defaults){
+  const host = $('pSliders');
+  host.innerHTML = '';
+  pValues = Object.assign({}, defaults);
+  /* Camera fields first, then host-only ones. The distinction is the whole
+   * point of this panel: the first group is what the body can accept today
+   * (same ranges as look_menu.h), the second only exists in this simulation
+   * until the camera learns to import a LUT. */
+  const keys = Object.keys(spec).sort((a, b) => (spec[b].kernel ? 1 : 0) - (spec[a].kernel ? 1 : 0));
+  for (const key of keys){
+    const s = spec[key];
+    const row = document.createElement('div');
+    row.className = 'pslider';
+    row.dataset.key = key;
+    const isFloat = typeof defaults[key] === 'number' && !Number.isInteger(defaults[key]);
+    row.innerHTML =
+      `<label title="${s.kernel ? '与相机参数一致（-9..+9 / 0..9 / 1..10）' : '仅主机侧，相机没有这个字段'}">`
+      + `${s.label}</label>`
+      + `<input type="range" min="${s.min}" max="${s.max}" step="${isFloat ? 0.1 : 1}" value="${defaults[key]}">`
+      + `<span class="val">${defaults[key]}</span>`;
+    const input = row.querySelector('input');
+    input.addEventListener('input', () => {
+      pValues[key] = parseFloat(input.value);
+      row.querySelector('.val').textContent = input.value;
+      row.classList.toggle('changed', pValues[key] !== pDefaults[key]);
+      pushPreset();
+    });
+    host.appendChild(row);
+  }
+  host.classList.add('off');   /* switch starts off: sliders are inert until armed */
+}
+
+/* Mirror the server's camera-readiness rule here so the badge updates while a
+ * slider moves, without a round trip. Kept in sync by test_preset.py, which
+ * asserts both sides classify the same preset the same way. */
+function syncSliders(values){
+  pValues = Object.assign({}, values);
+  for (const row of $('pSliders').children){
+    const k = row.dataset.key, inp = row.querySelector('input');
+    if (!(k in pValues)) continue;
+    inp.value = pValues[k];
+    row.querySelector('.val').textContent = pValues[k];
+    row.classList.toggle('changed', pValues[k] !== pDefaults[k]);
+  }
+}
+
+let pushing = false, pushAgain = false;
+async function pushPreset(){
+  if (pushing){ pushAgain = true; return; }
+  pushing = true;
+  try{
+    const r = await timedFetch('/preset/apply', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({params: pValues, lut: pLut})
+    }, 15000);
+    const j = await r.json();
+    if (j.ok){ pBadge(pActive ? '已套用' : (pLut || hasChange() ? '预览中' : '未启用'), 'on'); }
+  }catch(e){
+    pBadge('失败', 'bad');
+  }finally{
+    pushing = false;
+    if (pushAgain){ pushAgain = false; pushPreset(); }
+  }
+}
+
+function hasChange(){
+  return Object.keys(pValues || {}).some(k => pValues[k] !== pDefaults[k]);
+}
+
+/* Presets are shown as rows, not as one <select>. A dropdown can only carry a
+ * name; what actually matters when picking a look is what it will do -- which
+ * fields moved, and whether a LUT is attached. Rows show that at a glance.
+ *
+ * The list is the single source of truth for "what exists"; the <select> that
+ * used to drive 套用 is gone with it. Clicking a row loads it into the sliders,
+ * a second click on the already-loaded row turns it off -- the same toggle the
+ * header switch performs, so there is no separate mental model.
+ */
+let pItems = [];
+
+function paramSummary(params){
+  if (!params || !pDefaults) return '中性';
+  const moved = Object.keys(pDefaults)
+    .filter(k => params[k] !== undefined && params[k] !== pDefaults[k]);
+  if (!moved.length) return '中性';
+  return moved.map(k => {
+    const v = params[k];
+    const name = (pFields[k] && pFields[k].label) || k;
+    return `${name}${v > 0 ? '+' : ''}${v}`;
+  }).join(' ');
+}
+
+async function loadPresets(){
+  try{
+    const r = await timedFetch('/presets', {}, 8000);
+    const j = await r.json();
+    pFields = j.fields; pDefaults = j.defaults;
+    if (!pValues) buildSliders(pFields, pDefaults);
+    pItems = j.presets;
+    renderPresets();
+  }catch(e){ pBadge('读不到', 'bad'); }
+}
+
+function renderPresets(){
+  const host = $('pGrid');
+  host.innerHTML = '';
+  $('pCount').textContent = pItems.length;
+  $('pDel').disabled = pItems.length === 0;
+
+  if (!pItems.length){
+    const d = document.createElement('div');
+    d.className = 'pempty';
+    d.textContent = '还没有预设。调好滑块，填名字，点「存」。';
+    host.appendChild(d);
+    return;
+  }
+  for (const p of pItems){
+    const on = p.stem === pActive;
+    const row = document.createElement('div');
+    row.className = 'pitem' + (on ? ' on' : '');
+    row.dataset.stem = p.stem;
+    row.innerHTML =
+        `<span class="dot"></span>`
+      + `<span class="nm">${escapeHtml(p.name || p.stem)}</span>`
+      + (p.lut ? `<span class="sm luts" title="带 LUT：${escapeHtml(p.lut)}">LUT</span>` : '')
+      + `<span class="sm">${escapeHtml(paramSummary(p.params))}</span>`;
+    /* One gesture, one meaning: click loads it into the sliders and previews
+     * it. Clicking the one already loaded turns it off. There is no separate
+     * 套用 button any more -- it did exactly what clicking the row does, and
+     * two controls for one action is how a panel starts lying about its state. */
+    row.onclick = () => {
+      if (on){ presetOff(); return; }
+      $('pName').value = p.name || p.stem;
+      applyPresetByStem(p.stem);
+    };
+    row.onmouseenter = () => { $('pName').value = p.name || p.stem; };
+    host.appendChild(row);
+  }
+}
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function applyPresetByStem(stem){
+  try{
+    const r = await timedFetch('/preset/apply', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name: stem})
+    }, 20000);
+    const j = await r.json();
+    if (!j.ok){ pBadge('套用失败', 'bad'); return; }
+    pActive = stem;
+    pLut = j.active.lut || '';
+    syncSliders(j.active.params);
+    $('pOn').checked = true;
+    $('pSliders').classList.remove('off');
+    pBadge('已套用', 'on');
+    renderPresets();
+  }catch(e){ pBadge('套用失败', 'bad'); }
+}
+
+/* ---- import: the missing link ----------------------------------------- *
+ * The endpoint existed but nothing on the page could reach it, because a
+ * browser hands over file CONTENTS and the endpoint took a server-side path.
+ * Now the file is read here, base64'd and posted as `data`; the server writes
+ * it through an atomic replace only after the LUT has actually parsed, so a
+ * bad file never becomes something the render path trips over.
+ *
+ * After a successful import the new LUT is attached to the CURRENT sliders and
+ * pushed for preview straight away -- the point of importing is to see it.
+ */
+/* Import takes both kinds of file through one door.
+ *
+ *   .cube  a colour curve on its own -- becomes the LUT for what you are
+ *          currently grading
+ *   .json  a bundled preset (params + LUT inline) -- becomes a new row in the
+ *          library and is applied straight away
+ *
+ * The server decides which it is from the first non-space byte, so the page
+ * does not have to guess from the extension and get it wrong for a file
+ * renamed by some download tool.
+ */
+$('fLut').onchange = async e => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (!files.length) return;
+  const label = $('fLutLbl');
+  const orig = label.innerHTML;
+  let lastLut = '', lastPreset = '';
+
+  for (let i = 0; i < files.length; i++){
+    const file = files[i];
+    label.className = 'ioxbtn busy';
+    label.textContent = files.length > 1 ? `${i + 1}/${files.length}` : '读取…';
+    try{
+      const dataUrl = await new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(fr.result);
+        fr.onerror = () => rej(new Error('读取失败'));
+        fr.readAsDataURL(file);
+      });
+      const b64 = String(dataUrl).split(',', 2)[1] || '';
+      const name = file.name.replace(/\.(cube|json)$/i, '');
+      label.textContent = '导入…';
+      const r = await timedFetch('/preset/import', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({data: b64, name})
+      }, 60000);
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || '导入失败');
+      if (j.kind === 'preset') lastPreset = j.preset && j.preset.name; else lastLut = j.stem;
+      label.className = 'ioxbtn done';
+      label.textContent = '已导入';
+    }catch(err){
+      label.className = 'ioxbtn bad';
+      label.textContent = '失败';
+      label.title = err.message || String(err);
+      setTimeout(() => { label.className = 'ioxbtn'; label.innerHTML = orig; label.title = ''; }, 3000);
+    }
+  }
+
+  await loadPresets();
+
+  /* A bundled preset is a complete look, so apply it. A bare .cube is only a
+   * curve, so attach it to the current sliders and preview -- importing
+   * without seeing the result leaves you wondering whether anything moved. */
+  if (lastPreset){
+    const hit = pItems.find(x => x.name === lastPreset);
+    if (hit) await applyPresetByStem(hit.stem);
+  }else if (lastLut){
+    pLut = lastLut;
+    $('pOn').checked = true;
+    $('pSliders').classList.remove('off');
+    await post({type:'tick'});
+    await pushPreset();
+    pBadge('预览中（未保存）', 'busy');
+  }
+
+  if (!label.classList.contains('bad')){
+    setTimeout(() => { label.className = 'ioxbtn'; label.innerHTML = orig; }, 1800);
+  }
+};
+
+/* Export: one self-contained .json, LUT included as base64.
+ *
+ * A preset that only names a LUT is useless on any other machine -- the name
+ * points into a local lut/ directory that the recipient does not have. Bundling
+ * the curve is what makes the file a look rather than a reference. */
+$('pExport').onclick = async () => {
+  if (!pActive){ pBadge('先选一个预设', 'bad'); return; }
+  const btn = $('pExport');
+  const orig = btn.innerHTML;
+  try{
+    const r = await timedFetch('/preset/export', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name: (pItems.find(x => x.stem === pActive) || {}).name || pActive})
+    }, 15000);
+    const doc = await r.json();
+    if (!doc || doc.format === undefined) throw new Error('导出失败');
+
+    const blob = new Blob([JSON.stringify(doc, null, 2)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (doc.name || pActive).replace(/[\\/:*?"<>|]/g, '-') + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+
+    btn.className = 'ioxbtn done';
+    btn.textContent = '已导出';
+    setTimeout(() => { btn.className = 'ioxbtn'; btn.innerHTML = orig; }, 1800);
+  }catch(err){
+    btn.className = 'ioxbtn bad';
+    btn.textContent = '失败';
+    setTimeout(() => { btn.className = 'ioxbtn'; btn.innerHTML = orig; }, 2500);
+  }
+};
+
+$('pSave').onclick = async () => {
+  const name = $('pName').value.trim();
+  if (!name){ $('pName').focus(); pBadge('要填名字', 'bad'); return; }
+  try{
+    const r = await timedFetch('/preset/save', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name, params: pValues, lut: pLut})
+    }, 20000);
+    const j = await r.json();
+    if (!j.ok){ pBadge('保存失败', 'bad'); return; }
+    pActive = j.preset && j.preset.name ? slugOf(j.preset.name) : '';
+    $('pName').value = '';
+    pBadge('已保存', 'on');
+    await loadPresets();
+  }catch(e){ pBadge('保存失败', 'bad'); }
+};
+
+/* Same slug rule as preset.slug() on the server: keep letters/digits/CJK,
+ * turn spaces and dots into dashes. Needed so 保存 can highlight the new row
+ * without waiting for a round trip. */
+function slugOf(name){
+  return String(name).trim().replace(/[\s.]+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '')
+    .replace(/^-+|-+$/g, '').slice(0, 64) || 'preset';
+}
+
+$('pDel').onclick = async () => {
+  if (!pActive){ pBadge('先点一行', 'bad'); return; }
+  const item = pItems.find(p => p.stem === pActive);
+  const label = (item && item.name) || pActive;
+  if (!confirm(`删除预设「${label}」？`)) return;
+  try{
+    await timedFetch('/preset/delete', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name: label})
+    }, 8000);
+    if (pActive){ pActive = ''; pLut = ''; }
+    await loadPresets();
+  }catch(e){ pBadge('删除失败', 'bad'); }
+};
+
+/* ---------- one-click run ----------
+ *
+ * Drives the same three steps the buttons do -- 半按快门, 轻触屏幕, 长按 MENU
+ * for 2 s -- in the order the body needs them. Nothing here reaches past the
+ * public event API, so a manual click and an automated one are the same event
+ * from the simulator's point of view; the button is a convenience, not a
+ * second code path that could drift from the real thing.
+ *
+ * Each step WAITS for the phase it produces rather than sleeping a fixed time.
+ * The boot takes 30-60 s of virtual time at BOOT_SPEED, so a hardcoded sleep
+ * would either fire too early (button still disabled) or waste seconds.
+ */
+let autoRunning = false;
+
+function waitFor(pred, timeoutMs, label){
+  return new Promise((resolve, reject) => {
+    const t0 = performance.now();
+    const tick = () => {
+      if (pred()) return resolve();
+      if (performance.now() - t0 > timeoutMs)
+        return reject(new Error(label + ' 超时'));
+      setTimeout(tick, 80);
+    };
+    tick();
+  });
+}
+
+async function runAuto(){
+  if (autoRunning) return;
+  autoRunning = true;
+  $('btnAuto').disabled = true;
+  $('btnAuto').classList.add('on');
+  try{
+    $('btnAuto').textContent = '等开机…';
+    await waitFor(() => phase === 'ready', 120000, '开机');
+
+    $('btnAuto').textContent = '唤醒触摸…';
+    $('btnShutter').click();
+    await waitFor(() => phase === 'shutter', 8000, '半按快门');
+
+    $('btnTouch').click();
+    await waitFor(() => phase === 'live', 8000, '轻触屏幕');
+
+    $('btnAuto').textContent = '按住 MENU…';
+    menuDown();
+    await new Promise(r => setTimeout(r, 2100));   // the hold needs 2000 ms
+    menuUp();
+    await waitFor(() => scene && scene.menu && scene.menu.visible, 6000, '浮层');
+
+    $('btnAuto').textContent = '已打开浮层';
+  }catch(err){
+    $('btnAuto').textContent = '失败：' + (err.message || err);
+  }finally{
+    autoRunning = false;
+    $('btnAuto').disabled = false;
+    $('btnAuto').classList.remove('on');
+    setTimeout(() => { if (!autoRunning) $('btnAuto').textContent = '一键运行'; }, 2500);
+  }
+}
+
+$('btnAuto').onclick = runAuto;
+
+$('btnReset').onclick = async () => {
+  $('boot').classList.remove('hide');
+  $('bootBar').style.width = '0%';
+  $('bootPhase').textContent = '开机…';
+  bootT0 = performance.now();
+  lookSlot = 0; lookStrength = 10; imgLook = null; lookAdj = '0,0,0,0,0';
+  ctxLook.clearRect(0, 0, 640, 480);
+  await post({type:'reset'});
+  setPhase('boot');
+};
+
+/* The server keeps the overlay state between page loads. Reloading the page
+   therefore used to leave the overlay *already open* on the server, so the next
+   long press of MENU toggled it CLOSED -- which reads as "MENU does nothing any
+   more". A page load is a cold boot: reset the body first, then run the gates.
+   The uploaded viewfinder plate is intentionally preserved by /event?reset. */
+setPhase('boot');
+(async () => {
+  try {
+    lastClock = -1;
+    await post({type:'reset'});
+  } catch (e) { /* server not up yet: poll() will recover */ }
+  poll();
+})();
+</script>
+</body>
+</html>

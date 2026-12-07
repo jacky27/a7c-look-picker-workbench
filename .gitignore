@@ -1,0 +1,87 @@
+# 构建产物
+sim/build/
+*.o
+*.obj
+*.dll
+*.lib
+*.pdb
+*.exp
+
+# 可选的本地 zig（build.py 会在找不到 ziglang 包时看这里）
+.zig/
+
+# 本机路径与个人配置：绝不入库
+*.local
+*.local.json
+local.cmd
+.env
+.env.*
+
+# 主项目源码位置（由 build.py --set-from 写入，每台机器不同）
+sim.local.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# 上传的图片与本机状态
+sim/build/user-plate.png
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+# macOS 在 exFAT/NTFS 卷上为每个文件生成的资源叉。成百上千个，
+# 会让 git status 变成噪声，也能让 checkout / stash 因 lstat 失败而中断。
+._*
+
+# 不要把客户素材或私人照片放进来
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.raw
+*.arw
+# 但仓库自带的要有例外：README 截图，以及仿真器渲染用的底图
+# （sim/plates/ 少一条例外，底图就静默不入库 —— 表现是别人 clone 下来
+#  取景是黑屏，而本地一切正常。）
+!assets/**/*.jpg
+!assets/**/*.png
+!sim/plates/**/*.jpg
+!sim/plates/**/*.png
+
+# WorkBuddy 工作区数据（本地状态，不入库）
+.workbuddy/
+
+# viewfinder material + grading state: scratch, not source
+sim/media/
+# sim/presets/ is NOT ignored: preset.py documents presets as hand-editable,
+# diffable and shareable, so they belong in the repo. Ignoring them made the
+# module's own docstring a lie.
+
+# ---- 绝不入库：主项目源码与固件注入产物 ----
+#
+# 这个仓库是「主机仿真器」：它读主项目的 src/ 编译宿主库，但主项目的源码、
+# 内核模块、注入 payload 一个字节都不属于这里。一旦被 git add -A 卷进来，
+# 就是公开仓库里多出一份固件注入工具链 —— 不可撤回。
+#
+# 这些文件 2026-12-07 之前曾以 test-projects/upstream-latest/ 的形式躺在
+# 工作区里（9.7M，含 look_ui.c、zvc_fl4.ko、*.elf、payload.bin、
+# ld.so.preload）。它们从未被提交过，但当时 .gitignore 没有覆盖，属于
+# 「只差一次误操作」。现在按文件名和目录双重拦截。
+test-projects/
+*upstream*/
+**/src/look_ui.c
+**/src/look_menu.c
+**/src/look_menu.h
+**/src/v3_loader.c
+**/test_look_menu.c
+*.ko
+*.elf
+payload.bin
+ld.so.preload
+*.req

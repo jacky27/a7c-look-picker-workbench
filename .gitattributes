@@ -1,0 +1,18 @@
+# 统一换行：仓库内一律 LF，Windows 检出时转 CRLF
+* text=auto
+
+*.c    text eol=lf
+*.h    text eol=lf
+*.py   text eol=lf
+*.md   text eol=lf
+*.html text eol=lf
+*.cube text eol=lf
+
+*.cmd  text eol=crlf
+*.bat  text eol=crlf
+
+# 二进制：不要让 git 试图合并或换行转换
+*.png  binary
+*.jpg  binary
+*.dll  binary
+*.lib  binary

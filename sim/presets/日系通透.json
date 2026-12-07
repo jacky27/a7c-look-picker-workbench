@@ -1,0 +1,13 @@
+{
+  "name": "日系通透",
+  "params": {
+    "contrast": -2,
+    "saturation": -1,
+    "highlight": 0,
+    "shadow": 0,
+    "fade": 4,
+    "strength": 10
+  },
+  "lut": "",
+  "note": ""
+}
